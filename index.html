@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>Novel Studio — GitHub 小説エディタ</title>
-  <link rel="stylesheet" href="styles.css?v=20261215c" />
+  <link rel="stylesheet" href="styles.css?v=20261215d" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -100,14 +100,16 @@
           <div class="subheader-controls">
             <!-- Unified view switcher (moves to bottom bar on mobile) -->
             <div id="view-switcher" class="inline-controls view-switcher">
-              <div class="seg-group" role="group" aria-label="表示切替">
+              <div class="seg-group" role="group" aria-label="基本表示">
                 <button class="seg-btn" data-view="both" title="左に編集・右に閲覧を並べて表示">両方</button>
                 <button class="seg-btn" data-view="editor" title="テキスト編集のみ">編集</button>
                 <button class="seg-btn" data-view="preview" title="閲覧・注釈のみ">閲覧</button>
-                <button class="seg-btn" data-view="split-file" title="2ファイルを並べて表示">2ファイル</button>
-                <button class="seg-btn" data-view="diff" title="編集前後・履歴の差分比較">差分</button>
               </div>
-              <button id="btn-vertical-toggle" class="toggle-btn" title="閲覧を縦書き表示に切替">縦書き</button>
+              <div class="view-options" role="group" aria-label="表示オプション">
+                <button id="btn-vertical-toggle" class="toggle-btn" title="閲覧を縦書き表示に切替">縦書き</button>
+                <button id="btn-split-toggle" class="toggle-btn" title="2ファイルを並べて表示">2ファイル</button>
+                <button id="btn-diff-toggle" class="toggle-btn" title="編集前後・履歴の差分比較">差分</button>
+              </div>
             </div>
             <div class="inline-controls font-size-controls">
               <button id="btn-font-dec" class="small-btn" title="文字を小さく">A-</button>
@@ -329,6 +331,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="js/app.js?v=20261215c"></script>
+  <script type="module" src="js/app.js?v=20261215d"></script>
 </body>
 </html>

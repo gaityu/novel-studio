@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261215c';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215c';
+import { GitHubClient } from './github.js?v=20261215d';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215d';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215c';
+} from './comments.js?v=20261215d';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -80,6 +80,7 @@ const DEMO_HISTORY = {
 // App State
 const state = {
   view: window.innerWidth <= 820 ? 'preview' : 'both', // both | editor | preview | split-file | diff
+  lastBaseView: window.innerWidth <= 820 ? 'preview' : 'both',
   isVertical: false,
   isDemo: true,
   config: {
@@ -148,6 +149,8 @@ const els = {
   diffView: $('diff-view'),
 
   btnVerticalToggle: $('btn-vertical-toggle'),
+  btnSplitToggle: $('btn-split-toggle'),
+  btnDiffToggle: $('btn-diff-toggle'),
   verticalContent: $('vertical-content'),
 
   commentsPanel: $('comments-panel'),
@@ -875,11 +878,16 @@ function isPreviewVisible() {
 
 function setView(view) {
   state.view = view;
+  if (view === 'both' || view === 'editor' || view === 'preview') {
+    state.lastBaseView = view;
+  }
 
   document.querySelectorAll('.seg-btn[data-view]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === view);
   });
-  els.btnVerticalToggle?.classList.toggle('active', state.isVertical);
+  els.btnVerticalToggle?.classList.toggle('active', state.isVertical && isPreviewVisible());
+  els.btnSplitToggle?.classList.toggle('active', view === 'split-file');
+  els.btnDiffToggle?.classList.toggle('active', view === 'diff');
 
   els.splitFileControls?.classList.add('hidden');
   els.diffControls?.classList.add('hidden');
@@ -1758,14 +1766,21 @@ function bindEvents() {
     showToast('過去バージョンを復元しました。「GitHub反映」を押すと確定します', 'success');
   });
 
-  // Vertical controls
-  els.btnVerticalToggle.addEventListener('click', () => {
-    state.isVertical = !state.isVertical;
-    if (state.isVertical && !isPreviewVisible()) {
+  // View option toggles (same granularity: 縦書き / 2ファイル / 差分)
+  els.btnVerticalToggle?.addEventListener('click', () => {
+    if (!isPreviewVisible()) {
+      state.isVertical = true;
       setView(isMobile() ? 'preview' : 'both');
     } else {
+      state.isVertical = !state.isVertical;
       setView(state.view);
     }
+  });
+  els.btnSplitToggle?.addEventListener('click', () => {
+    setView(state.view === 'split-file' ? state.lastBaseView : 'split-file');
+  });
+  els.btnDiffToggle?.addEventListener('click', () => {
+    setView(state.view === 'diff' ? state.lastBaseView : 'diff');
   });
   els.paneVertical.addEventListener(
     'wheel',

@@ -633,6 +633,12 @@ html, body {
   border-color: var(--accent);
 }
 
+.view-options {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .inline-controls select {
   background: var(--bg);
   color: var(--text);
@@ -1552,8 +1558,14 @@ html, body {
     white-space: nowrap;
   }
 
+  .view-switcher .view-options {
+    display: flex;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+
   .view-switcher .toggle-btn {
-    padding: 6px 8px;
+    padding: 6px 6px;
     font-size: 11px;
     flex-shrink: 0;
   }
