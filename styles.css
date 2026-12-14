@@ -647,6 +647,137 @@ html, body {
   vertical-align: middle;
 }
 
+/* Markdown styles inside Review mode */
+.review-md-h1 {
+  font-family: var(--font-ui);
+  font-size: 1.55em;
+  font-weight: 700;
+  margin: 0.9em 0 0.45em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border);
+  line-height: 1.4;
+}
+
+.review-md-h2 {
+  font-family: var(--font-ui);
+  font-size: 1.3em;
+  font-weight: 700;
+  margin: 0.85em 0 0.35em;
+  padding-bottom: 0.15em;
+  border-bottom: 1px dashed var(--border);
+  line-height: 1.45;
+}
+
+.review-md-h3 {
+  font-family: var(--font-ui);
+  font-size: 1.12em;
+  font-weight: 700;
+  margin: 0.7em 0 0.25em;
+  line-height: 1.5;
+}
+
+.review-md-h4 {
+  font-family: var(--font-ui);
+  font-size: 1.02em;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin: 0.6em 0 0.2em;
+}
+
+.review-md-quote {
+  border-left: 3px solid var(--accent);
+  background: var(--bg-elev);
+  color: var(--text-muted);
+  padding-top: 6px;
+  padding-bottom: 6px;
+  margin: 3px 0;
+}
+
+.review-md-list {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.review-md-bullet {
+  color: var(--accent);
+  font-family: var(--font-ui);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.review-md-hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 10px 0;
+}
+
+.review-md-codeblock {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--bg-elev);
+  border-left: 3px solid var(--border);
+  line-height: 1.6;
+}
+
+.review-md-empty {
+  min-height: 0.9em;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.review-paragraphs code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.review-paragraphs a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.review-md-table-wrap {
+  overflow-x: auto;
+  margin: 10px 0;
+}
+
+.review-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-ui);
+  font-size: 0.9em;
+  line-height: 1.55;
+}
+
+.review-md-table th,
+.review-md-table td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.review-md-table th {
+  background: var(--bg-elev);
+  font-weight: 700;
+}
+
+.review-md-table tr {
+  cursor: pointer;
+}
+
+.review-md-table tr:hover td {
+  background: var(--bg-hover);
+}
+
+.review-md-table tr.has-comment td,
+.review-md-table tr.has-comment th {
+  background: var(--comment-hl);
+}
+
 /* Diff Pane */
 .pane-diff {
   overflow: hidden;

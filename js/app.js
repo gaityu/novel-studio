@@ -792,7 +792,52 @@ function renderActiveModeView() {
   }
 }
 
-// Review View (Tap any line to comment)
+// Markdown Inline Renderer (for Review mode)
+function renderInlineMarkdown(raw) {
+  let html = escapeHtml(raw);
+  // Inline code (protect first with placeholders)
+  const codeSlots = [];
+  html = html.replace(/`([^`]+)`/g, (_, code) => {
+    const idx = codeSlots.length;
+    codeSlots.push(`<code>${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+  // Japanese ruby: ｜漢字《かんじ》 or 漢字《かんじ》
+  html = html.replace(/[｜|]([^《\n]+)《([^》\n]+)》/g, '<ruby>$1<rt>$2</rt></ruby>');
+  html = html.replace(/([一-龥々ヶ]+)《([^》\n]+)》/g, '<ruby>$1<rt>$2</rt></ruby>');
+  // Links [text](url)
+  html = html.replace(
+    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+  );
+  // Bold & Strikethrough & Italic
+  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+  html = html.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  html = html.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
+  // Restore code slots
+  html = html.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSlots[Number(i)]);
+  return html;
+}
+
+function isMarkdownTableRow(line) {
+  const t = line.trim();
+  return t.startsWith('|') && t.endsWith('|') && t.length >= 3;
+}
+
+function isMarkdownTableSep(line) {
+  return /^\|[\s:|-]+\|$/.test(line.trim());
+}
+
+function splitTableCells(line) {
+  return line
+    .trim()
+    .slice(1, -1)
+    .split('|')
+    .map((cell) => cell.trim());
+}
+
+// Review View (Markdown-rendered, tap any line/block to comment)
 function renderReviewView() {
   if (!state.currentFile) {
     els.reviewParagraphs.innerHTML = '<div class="empty-state">ファイルを選択してください</div>';
@@ -808,9 +853,85 @@ function renderReviewView() {
   }
 
   const frag = document.createDocumentFragment();
-  lines.forEach((text, i) => {
+  let inCodeFence = false;
+
+  const attachLineClick = (el, lineNum, rawText) => {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('a')) return;
+      const sel = window.getSelection()?.toString().trim();
+      openCommentModal(lineNum, sel || rawText.trim());
+    });
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i];
     const lineNum = i + 1;
     const count = byLine.get(lineNum) || 0;
+
+    // Code fence toggle
+    if (/^\s*```/.test(text)) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+
+    // Markdown table block
+    if (!inCodeFence && isMarkdownTableRow(text) && i + 1 < lines.length && isMarkdownTableSep(lines[i + 1])) {
+      const tableWrap = document.createElement('div');
+      tableWrap.className = 'review-md-table-wrap';
+      const table = document.createElement('table');
+      table.className = 'review-md-table';
+
+      // Header row
+      const thead = document.createElement('thead');
+      const hTr = document.createElement('tr');
+      const hCount = byLine.get(lineNum) || 0;
+      if (hCount > 0) hTr.classList.add('has-comment');
+      hTr.dataset.line = String(lineNum);
+      const headerCells = splitTableCells(text);
+      headerCells.forEach((cell, idx) => {
+        const th = document.createElement('th');
+        th.innerHTML =
+          renderInlineMarkdown(cell) +
+          (idx === headerCells.length - 1 && hCount > 0
+            ? `<span class="review-line-badge">💬 ${hCount}</span>`
+            : '');
+        hTr.appendChild(th);
+      });
+      attachLineClick(hTr, lineNum, text);
+      thead.appendChild(hTr);
+      table.appendChild(thead);
+
+      // Skip separator row
+      i += 2;
+      const tbody = document.createElement('tbody');
+      while (i < lines.length && isMarkdownTableRow(lines[i])) {
+        const rowLineNum = i + 1;
+        const rowText = lines[i];
+        const rCount = byLine.get(rowLineNum) || 0;
+        const tr = document.createElement('tr');
+        tr.dataset.line = String(rowLineNum);
+        if (rCount > 0) tr.classList.add('has-comment');
+        const cells = splitTableCells(rowText);
+        cells.forEach((cell, idx) => {
+          const td = document.createElement('td');
+          td.innerHTML =
+            renderInlineMarkdown(cell) +
+            (idx === cells.length - 1 && rCount > 0
+              ? `<span class="review-line-badge">💬 ${rCount}</span>`
+              : '');
+          tr.appendChild(td);
+        });
+        attachLineClick(tr, rowLineNum, rowText);
+        tbody.appendChild(tr);
+        i++;
+      }
+      i--; // compensate for loop increment
+      table.appendChild(tbody);
+      tableWrap.appendChild(table);
+      frag.appendChild(tableWrap);
+      continue;
+    }
+
     const div = document.createElement('div');
     div.className = `review-line${count > 0 ? ' has-comment' : ''}`;
     div.dataset.line = String(lineNum);
@@ -820,9 +941,46 @@ function renderReviewView() {
     numSpan.textContent = String(lineNum);
     div.appendChild(numSpan);
 
-    const contentSpan = document.createElement('span');
-    contentSpan.textContent = text || ' ';
-    div.appendChild(contentSpan);
+    if (inCodeFence) {
+      div.classList.add('review-md-codeblock');
+      const span = document.createElement('span');
+      span.textContent = text || ' ';
+      div.appendChild(span);
+    } else if (/^\s*$/.test(text)) {
+      div.classList.add('review-md-empty');
+    } else if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(text)) {
+      const hr = document.createElement('hr');
+      hr.className = 'review-md-hr';
+      div.appendChild(hr);
+    } else if (/^(#{1,4})\s+(.+)$/.test(text)) {
+      const m = text.match(/^(#{1,4})\s+(.+)$/);
+      div.classList.add(`review-md-h${m[1].length}`);
+      const contentSpan = document.createElement('span');
+      contentSpan.innerHTML = renderInlineMarkdown(m[2]);
+      div.appendChild(contentSpan);
+    } else if (/^\s*>\s?(.*)$/.test(text)) {
+      const m = text.match(/^\s*>\s?(.*)$/);
+      div.classList.add('review-md-quote');
+      const contentSpan = document.createElement('span');
+      contentSpan.innerHTML = renderInlineMarkdown(m[1] || ' ');
+      div.appendChild(contentSpan);
+    } else if (/^(\s*)([-*+]|\d+\.)\s+(.+)$/.test(text)) {
+      const m = text.match(/^(\s*)([-*+]|\d+\.)\s+(.+)$/);
+      const indentPx = Math.min(4, Math.floor(m[1].length / 2)) * 18;
+      div.classList.add('review-md-list');
+      if (indentPx > 0) div.style.paddingLeft = `${36 + indentPx}px`;
+      const bullet = document.createElement('span');
+      bullet.className = 'review-md-bullet';
+      bullet.textContent = /^\d+\.$/.test(m[2]) ? m[2] : '•';
+      const contentSpan = document.createElement('span');
+      contentSpan.innerHTML = renderInlineMarkdown(m[3]);
+      div.appendChild(bullet);
+      div.appendChild(contentSpan);
+    } else {
+      const contentSpan = document.createElement('span');
+      contentSpan.innerHTML = renderInlineMarkdown(text);
+      div.appendChild(contentSpan);
+    }
 
     if (count > 0) {
       const badge = document.createElement('span');
@@ -831,12 +989,9 @@ function renderReviewView() {
       div.appendChild(badge);
     }
 
-    div.addEventListener('click', () => {
-      const sel = window.getSelection()?.toString().trim();
-      openCommentModal(lineNum, sel || text.trim());
-    });
+    attachLineClick(div, lineNum, text);
     frag.appendChild(div);
-  });
+  }
 
   els.reviewParagraphs.innerHTML = '';
   els.reviewParagraphs.appendChild(frag);
