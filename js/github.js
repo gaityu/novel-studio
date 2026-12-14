@@ -131,6 +131,75 @@ export class GitHubClient {
   }
 
   /**
+   * Commit multiple files in a single clean Git commit using Git Data API
+   * files: Array<{ path: string, content: string }>
+   */
+  async commitFiles(files, message) {
+    if (!files || files.length === 0) return null;
+
+    // 1. Get latest commit on branch
+    const refData = await this.request(`/git/ref/heads/${encodeURIComponent(this.branch)}`);
+    const latestCommitSha = refData.object.sha;
+    const latestCommit = await this.request(`/git/commits/${latestCommitSha}`);
+    const baseTreeSha = latestCommit.tree.sha;
+
+    // 2. Create blobs for each file
+    const treeItems = [];
+    for (const f of files) {
+      const blob = await this.request('/git/blobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: utf8ToBase64(f.content),
+          encoding: 'base64',
+        }),
+      });
+      treeItems.push({
+        path: f.path,
+        mode: '100644',
+        type: 'blob',
+        sha: blob.sha,
+      });
+    }
+
+    // 3. Create new tree
+    const newTree = await this.request('/git/trees', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        base_tree: baseTreeSha,
+        tree: treeItems,
+      }),
+    });
+
+    // 4. Create single commit
+    const newCommit = await this.request('/git/commits', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: message || `Update ${files.length} file(s)`,
+        tree: newTree.sha,
+        parents: [latestCommitSha],
+      }),
+    });
+
+    // 5. Update branch reference
+    await this.request(`/git/refs/heads/${encodeURIComponent(this.branch)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sha: newCommit.sha,
+        force: false,
+      }),
+    });
+
+    return {
+      commitSha: newCommit.sha,
+      treeItems,
+    };
+  }
+
+  /**
    * Fetch commit history for a specific file
    */
   async getCommits(path, perPage = 20) {

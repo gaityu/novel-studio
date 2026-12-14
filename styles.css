@@ -495,6 +495,30 @@ html, body {
   flex-shrink: 0;
 }
 
+.tree-file-draft-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.commit-files-list {
+  margin: 0;
+  padding: 8px 10px 8px 24px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  max-height: 150px;
+  overflow-y: auto;
+  color: var(--text);
+}
+
+.commit-files-list li {
+  padding: 2px 0;
+}
+
 /* Main Area */
 .main-area {
   flex: 1;

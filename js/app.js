@@ -10,6 +10,7 @@ import {
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
+const STORAGE_KEY_DRAFTS_PREFIX = 'novel_studio_drafts_v1:';
 
 const DEMO_FILES = {
   'chapters/01_prologue.md': `# 第一話　雨上がりの駅舎
@@ -99,6 +100,8 @@ const state = {
   diffLayout: window.innerWidth <= 820 ? 'unified' : 'side-by-side',
   comments: [],
   commentsSha: null,
+  commentsDirty: false,
+  draftFiles: new Map(), // path -> draft content (unsynced local saves)
   fontSize: 16,
   searchMatches: [],
   searchIndex: -1,
@@ -120,6 +123,8 @@ const els = {
   fileStatusPill: $('file-status-pill'),
   unsavedDot: $('unsaved-dot'),
   btnSave: $('btn-save'),
+  btnSaveLabel: $('btn-save-label'),
+  commitFilesList: $('commit-files-list'),
 
   panesContainer: $('panes-container'),
   paneEditor: $('pane-editor'),
@@ -289,6 +294,70 @@ function updateBackdrop() {
   els.drawerBackdrop.classList.toggle('hidden', !anyOpen);
 }
 
+// Local Draft Persistence (Auto-save without polluting Git history)
+function getDraftStorageKey() {
+  if (state.isDemo) return `${STORAGE_KEY_DRAFTS_PREFIX}demo`;
+  return `${STORAGE_KEY_DRAFTS_PREFIX}${state.config.owner}/${state.config.repo}/${state.config.branch}`;
+}
+
+function loadDraftsFromStorage() {
+  state.draftFiles = new Map();
+  state.commentsDirty = false;
+  try {
+    const raw = localStorage.getItem(getDraftStorageKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed.files && typeof parsed.files === 'object') {
+      for (const [k, v] of Object.entries(parsed.files)) {
+        state.draftFiles.set(k, v);
+      }
+    }
+    if (Array.isArray(parsed.comments)) {
+      state.commentsDirty = true;
+      return parsed.comments;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function saveDraftsToStorage() {
+  try {
+    const filesObj = {};
+    for (const [k, v] of state.draftFiles.entries()) {
+      filesObj[k] = v;
+    }
+    const payload = {
+      files: filesObj,
+      comments: state.commentsDirty ? state.comments : null,
+      updatedAt: Date.now(),
+    };
+    if (Object.keys(filesObj).length === 0 && !state.commentsDirty) {
+      localStorage.removeItem(getDraftStorageKey());
+    } else {
+      localStorage.setItem(getDraftStorageKey(), JSON.stringify(payload));
+    }
+  } catch (err) {
+    console.error('Failed to save drafts locally:', err);
+  }
+}
+
+function getPendingCommitFiles() {
+  const map = new Map();
+  for (const [path, content] of state.draftFiles.entries()) {
+    map.set(path, content);
+  }
+  if (state.commentsDirty) {
+    map.set(state.config.commentFile, serializeCommentsMarkdown(state.comments));
+  }
+  return Array.from(map.entries()).map(([path, content]) => ({ path, content }));
+}
+
+function totalPendingCount() {
+  return getPendingCommitFiles().length;
+}
+
 // Config & Connection
 function loadConfig() {
   try {
@@ -324,7 +393,7 @@ function openSettingsModal() {
 }
 
 async function pullLatest() {
-  if (hasUnsavedChanges() && !confirm('未保存の変更があります。破棄してGitHubから最新を取得しますか？')) {
+  if (totalPendingCount() > 0 && !confirm('ローカルの下書き（未Pushの変更）があります。下書きは保持したままGitHubの最新情報を取得しますか？')) {
     return;
   }
   const currentPath = state.currentFile?.path || null;
@@ -339,10 +408,13 @@ async function pullLatest() {
   setStatus('GitHubから最新を取得中...');
   try {
     state.files = await state.client.listFiles();
-    await loadCommentsFromRepo();
+    if (!state.commentsDirty) {
+      await loadCommentsFromRepo();
+    }
     renderFileTree();
     renderSecondaryFileOptions();
     renderComments();
+    updateSaveIndicator();
 
     if (currentPath && state.files.some((f) => f.path === currentPath)) {
       await openFile(currentPath);
@@ -371,15 +443,18 @@ async function pullLatest() {
 }
 
 async function connectAndLoad() {
+  const draftComments = loadDraftsFromStorage();
+
   if (state.isDemo) {
     els.repoBadge.textContent = 'デモモード（クリックでGitHub接続）';
     state.files = Object.keys(DEMO_FILES)
       .map((path) => ({ path, sha: 'demo' }))
       .sort((a, b) => a.path.localeCompare(b.path, 'ja'));
-    state.comments = parseCommentsMarkdown(DEMO_FILES[state.config.commentFile] || '');
+    state.comments = draftComments || parseCommentsMarkdown(DEMO_FILES[state.config.commentFile] || '');
     renderFileTree();
     renderSecondaryFileOptions();
     renderComments();
+    updateSaveIndicator();
     await openFile('chapters/01_prologue.md');
     setStatus('デモモードで起動しました');
     return;
@@ -390,9 +465,14 @@ async function connectAndLoad() {
   try {
     state.files = await state.client.listFiles();
     await loadCommentsFromRepo();
+    if (draftComments) {
+      state.comments = draftComments;
+      state.commentsDirty = true;
+    }
     renderFileTree();
     renderSecondaryFileOptions();
     renderComments();
+    updateSaveIndicator();
 
     // Open first novel file automatically if nothing is open
     const preferred =
@@ -401,6 +481,9 @@ async function connectAndLoad() {
       ) || state.files[0];
     if (preferred) {
       await openFile(preferred.path);
+    }
+    if (totalPendingCount() > 0) {
+      showToast(`前回のローカル下書き（${totalPendingCount()}件）を復元しました`);
     }
     setStatus('GitHubに接続しました');
   } catch (err) {
@@ -436,24 +519,11 @@ async function loadCommentsFromRepo() {
   }
 }
 
-async function persistComments(commitMsg) {
-  const md = serializeCommentsMarkdown(state.comments);
-  if (state.isDemo) {
-    DEMO_FILES[state.config.commentFile] = md;
-    return;
-  }
-  const res = await state.client.saveFile(
-    state.config.commentFile,
-    md,
-    commitMsg || 'Update review comments',
-    state.commentsSha
-  );
-  state.commentsSha = res.sha;
-  if (!state.files.some((f) => f.path === state.config.commentFile)) {
-    state.files.push({ path: state.config.commentFile, sha: res.sha });
-    state.files.sort((a, b) => a.path.localeCompare(b.path, 'ja'));
-    renderFileTree();
-  }
+async function persistComments() {
+  // Save comments locally as draft; committed together when user clicks "GitHub反映"
+  state.commentsDirty = true;
+  saveDraftsToStorage();
+  updateSaveIndicator();
 }
 
 // File Tree Rendering
@@ -527,14 +597,15 @@ function renderFileTree() {
         item.classList.add('active');
       }
       const count = openCommentCounts.get(file.path) || 0;
+      const hasDraft = state.draftFiles.has(file.path);
       item.innerHTML = `
         <span class="tree-file-name" title="${escapeHtml(file.path)}">📄 ${escapeHtml(file.name)}</span>
-        ${count > 0 ? `<span class="tree-file-badge">${count}</span>` : ''}
+        <span style="display:inline-flex;align-items:center;gap:4px;">
+          ${hasDraft ? '<span class="tree-file-draft-dot" title="下書きあり(未Push)"></span>' : ''}
+          ${count > 0 ? `<span class="tree-file-badge">${count}</span>` : ''}
+        </span>
       `;
       item.addEventListener('click', async () => {
-        if (hasUnsavedChanges() && !confirm('未保存の変更があります。破棄して別ファイルを開きますか？')) {
-          return;
-        }
         await openFile(file.path);
         closeAllMobileDrawers();
       });
@@ -575,33 +646,38 @@ function hasUnsavedChanges() {
 }
 
 function updateSaveIndicator() {
-  const dirty = hasUnsavedChanges();
-  els.btnSave.disabled = !dirty;
-  els.unsavedDot.classList.toggle('hidden', !dirty);
-  els.fileStatusPill.classList.toggle('hidden', !dirty);
+  const pending = totalPendingCount();
+  const currentDirty = hasUnsavedChanges();
+  els.btnSave.disabled = pending === 0;
+  els.unsavedDot.classList.toggle('hidden', pending === 0);
+  els.btnSaveLabel.textContent = pending > 0 ? `GitHub反映 (${pending})` : 'GitHub反映';
+  els.fileStatusPill.classList.toggle('hidden', !currentDirty);
 }
 
 async function openFile(path) {
   setStatus(`${path} を読み込み中...`);
   try {
-    let content = '';
+    let savedContent = '';
     let sha = 'demo';
     if (state.isDemo) {
-      content = DEMO_FILES[path] ?? '';
+      savedContent = DEMO_FILES[path] ?? '';
     } else {
       const data = await state.client.getFile(path);
-      content = data.content;
+      savedContent = data.content;
       sha = data.sha;
     }
+
+    // Restore local draft if present
+    const content = state.draftFiles.has(path) ? state.draftFiles.get(path) : savedContent;
 
     state.currentFile = {
       path,
       sha,
-      savedContent: content,
+      savedContent,
       content,
     };
     state.diffBaseKey = 'saved';
-    state.diffBaseContent = content;
+    state.diffBaseContent = savedContent;
 
     els.currentFilePath.textContent = path;
     els.editorTextarea.value = content;
@@ -611,7 +687,7 @@ async function openFile(path) {
     renderComments();
     await loadCommitsForCurrentFile();
     renderActiveModeView();
-    setStatus(`${path} を開きました`);
+    setStatus(state.draftFiles.has(path) ? `${path}（下書き復元済）` : `${path} を開きました`);
   } catch (err) {
     console.error(err);
     showToast(`読み込み失敗: ${err.message}`, 'error');
@@ -628,16 +704,17 @@ async function openSecondaryFile(path) {
     return;
   }
   try {
-    let content = '';
+    let savedContent = '';
     let sha = 'demo';
     if (state.isDemo) {
-      content = DEMO_FILES[path] ?? '';
+      savedContent = DEMO_FILES[path] ?? '';
     } else {
       const data = await state.client.getFile(path);
-      content = data.content;
+      savedContent = data.content;
       sha = data.sha;
     }
-    state.secondaryFile = { path, sha, savedContent: content, content };
+    const content = state.draftFiles.has(path) ? state.draftFiles.get(path) : savedContent;
+    state.secondaryFile = { path, sha, savedContent, content };
     els.secondaryFileLabel.textContent = path;
     els.secondaryTextarea.value = content;
     els.btnSaveSecondary.classList.add('hidden');
@@ -646,61 +723,62 @@ async function openSecondaryFile(path) {
   }
 }
 
-async function saveCurrentFile(commitMessage) {
-  if (!state.currentFile) return;
-  const { path, content, sha } = state.currentFile;
-  const msg = commitMessage || `Update ${path}`;
-  setStatus('保存中...');
+async function pushAllDrafts(commitMessage) {
+  const filesToCommit = getPendingCommitFiles();
+  if (filesToCommit.length === 0) return;
+
+  const defaultMsg =
+    filesToCommit.length === 1
+      ? `Update ${filesToCommit[0].path}`
+      : `Update ${filesToCommit.length} files`;
+  const msg = commitMessage || defaultMsg;
+  setStatus('GitHubへ1コミットで反映中...');
+
   try {
     if (state.isDemo) {
-      DEMO_FILES[path] = content;
-      if (!DEMO_HISTORY[path]) DEMO_HISTORY[path] = [];
-      DEMO_HISTORY[path].unshift({
-        sha: `demo_${Date.now()}`,
-        shortSha: Math.random().toString(16).slice(2, 9),
-        message: msg,
-        date: new Date().toISOString(),
-        author: 'You',
-        content,
-      });
+      for (const f of filesToCommit) {
+        DEMO_FILES[f.path] = f.content;
+        if (!DEMO_HISTORY[f.path]) DEMO_HISTORY[f.path] = [];
+        DEMO_HISTORY[f.path].unshift({
+          sha: `demo_${Date.now()}`,
+          shortSha: Math.random().toString(16).slice(2, 9),
+          message: msg,
+          date: new Date().toISOString(),
+          author: 'You',
+          content: f.content,
+        });
+      }
     } else {
-      const res = await state.client.saveFile(path, content, msg, sha);
-      state.currentFile.sha = res.sha;
+      await state.client.commitFiles(filesToCommit, msg);
+      // Refresh file list in case REVIEW_COMMENTS.md was newly created
+      state.files = await state.client.listFiles();
     }
 
-    state.currentFile.savedContent = content;
-    if (state.diffBaseKey === 'saved') {
-      state.diffBaseContent = content;
+    // Clear all local drafts and sync saved state
+    state.draftFiles.clear();
+    state.commentsDirty = false;
+    saveDraftsToStorage();
+
+    if (state.currentFile) {
+      state.currentFile.savedContent = state.currentFile.content;
+      if (state.diffBaseKey === 'saved') {
+        state.diffBaseContent = state.currentFile.content;
+      }
     }
+    if (state.secondaryFile) {
+      state.secondaryFile.savedContent = state.secondaryFile.content;
+    }
+
     updateSaveIndicator();
+    renderFileTree();
     await loadCommitsForCurrentFile();
     renderActiveModeView();
-    showToast('保存しました', 'success');
-    setStatus('保存完了');
+    showToast(`${filesToCommit.length}ファイルを1コミットでGitHubへ反映しました`, 'success');
+    setStatus('GitHub反映完了');
   } catch (err) {
     console.error(err);
-    showToast(`保存エラー: ${err.message}`, 'error');
-    setStatus('保存失敗');
-  }
-}
-
-async function saveSecondaryFile() {
-  if (!state.secondaryFile) return;
-  const { path, content, sha } = state.secondaryFile;
-  setStatus(`${path} を保存中...`);
-  try {
-    if (state.isDemo) {
-      DEMO_FILES[path] = content;
-    } else {
-      const res = await state.client.saveFile(path, content, `Update ${path}`, sha);
-      state.secondaryFile.sha = res.sha;
-    }
-    state.secondaryFile.savedContent = content;
-    els.btnSaveSecondary.classList.add('hidden');
-    showToast(`${path} を保存しました`, 'success');
-    setStatus('保存完了');
-  } catch (err) {
-    showToast(`保存エラー: ${err.message}`, 'error');
+    showToast(`反映エラー: ${err.message}`, 'error');
+    setStatus('GitHub反映失敗');
   }
 }
 
@@ -1261,14 +1339,12 @@ async function submitComment() {
   renderFileTree();
   if (state.mode === 'edit' && state.editSubMode !== 'editor') renderReviewView();
 
-  setStatus('コメントを保存中...');
+  setStatus('コメントを下書き保存しました');
   try {
-    await persistComments(`Add comment on ${state.currentFile.path} L${line}`);
-    showToast('コメントを保存しました', 'success');
-    setStatus('コメント保存完了');
+    await persistComments();
+    showToast('コメントを下書き保存しました（「GitHub反映」でまとめてPush）', 'success');
   } catch (err) {
     showToast(`コメント保存エラー: ${err.message}`, 'error');
-    setStatus('コメント保存失敗');
   }
 }
 
@@ -1445,9 +1521,17 @@ let previewSyncTimer = null;
 
 function onEditorInput() {
   if (!state.currentFile) return;
+  const { path, savedContent } = state.currentFile;
   state.currentFile.content = els.editorTextarea.value;
+  if (state.currentFile.content !== savedContent) {
+    state.draftFiles.set(path, state.currentFile.content);
+  } else {
+    state.draftFiles.delete(path);
+  }
+  saveDraftsToStorage();
   updateSaveIndicator();
   updateStats();
+  setStatus('下書き自動保存済');
   if (state.mode === 'edit' && state.editSubMode === 'both') {
     clearTimeout(previewSyncTimer);
     previewSyncTimer = setTimeout(() => {
@@ -1504,16 +1588,20 @@ function bindEvents() {
 
   els.secondaryTextarea.addEventListener('input', () => {
     if (!state.secondaryFile) return;
+    const { path, savedContent } = state.secondaryFile;
     state.secondaryFile.content = els.secondaryTextarea.value;
-    const dirty = state.secondaryFile.content !== state.secondaryFile.savedContent;
-    els.btnSaveSecondary.classList.toggle('hidden', !dirty);
+    if (state.secondaryFile.content !== savedContent) {
+      state.draftFiles.set(path, state.secondaryFile.content);
+    } else {
+      state.draftFiles.delete(path);
+    }
+    saveDraftsToStorage();
+    updateSaveIndicator();
+    setStatus('下書き自動保存済');
   });
-
-  els.btnSaveSecondary.addEventListener('click', saveSecondaryFile);
 
   $('btn-swap-panes').addEventListener('click', async () => {
     if (!state.currentFile || !state.secondaryFile) return;
-    if (hasUnsavedChanges() && !confirm('左の未保存変更を破棄して入れ替えますか？')) return;
     const oldLeft = state.currentFile.path;
     const oldRight = state.secondaryFile.path;
     await openFile(oldRight);
@@ -1618,9 +1706,13 @@ function bindEvents() {
   });
   $('btn-refresh-history').addEventListener('click', loadCommitsForCurrentFile);
 
-  // Save / Commit modal
+  // Save / Commit modal (batch all drafts into 1 commit)
   els.btnSave.addEventListener('click', () => {
-    if (!hasUnsavedChanges()) return;
+    const pending = getPendingCommitFiles();
+    if (pending.length === 0) return;
+    els.commitFilesList.innerHTML = pending
+      .map((f) => `<li>${escapeHtml(f.path)}</li>`)
+      .join('');
     els.commitMessageInput.value = '';
     els.commitModal.classList.remove('hidden');
     setTimeout(() => els.commitMessageInput.focus(), 50);
@@ -1630,7 +1722,18 @@ function bindEvents() {
   $('btn-commit-confirm').addEventListener('click', async () => {
     const msg = els.commitMessageInput.value.trim();
     els.commitModal.classList.add('hidden');
-    await saveCurrentFile(msg);
+    await pushAllDrafts(msg);
+  });
+  $('btn-discard-drafts').addEventListener('click', async () => {
+    if (!confirm('すべてのローカル下書き（未Pushの編集・コメント）を破棄してGitHubの最新に戻しますか？')) {
+      return;
+    }
+    state.draftFiles.clear();
+    state.commentsDirty = false;
+    saveDraftsToStorage();
+    els.commitModal.classList.add('hidden');
+    await pullLatest();
+    showToast('下書きを破棄してGitHub版に戻しました');
   });
 
   // New File modal
@@ -1727,9 +1830,8 @@ function bindEvents() {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      if (hasUnsavedChanges()) {
-        els.btnSave.click();
-      }
+      saveDraftsToStorage();
+      showToast('下書きをブラウザに保存しました（GitHubへ反映するには右上の「GitHub反映」を押してください）', 'success');
     } else if (mod && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       els.searchBar.classList.remove('hidden');
@@ -1748,13 +1850,7 @@ function bindEvents() {
     }
   });
 
-  // Warn before closing with unsaved changes
-  window.addEventListener('beforeunload', (e) => {
-    if (hasUnsavedChanges()) {
-      e.preventDefault();
-      e.returnValue = '';
-    }
-  });
+  // Auto-save handles persistence across reloads; no blocking beforeunload dialog needed
 }
 
 // Init

@@ -42,9 +42,9 @@
         <button id="btn-pull" class="icon-btn" title="GitHubから最新を取得 (Pull)">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
         </button>
-        <button id="btn-save" class="primary-btn" title="GitHubに保存 (Ctrl+S)" disabled>
+        <button id="btn-save" class="primary-btn" title="下書きをまとめて1コミットでGitHubに反映 (Push)" disabled>
           <span class="save-dot hidden" id="unsaved-dot"></span>
-          保存
+          <span id="btn-save-label">GitHub反映</span>
         </button>
         <button id="btn-zen" class="icon-btn" title="全画面表示（本文のみ表示）">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
@@ -102,7 +102,7 @@
         <div class="editor-subheader">
           <div class="current-file-info">
             <span id="current-file-path" class="file-path">ファイルを選択してください</span>
-            <span id="file-status-pill" class="status-pill hidden">未保存</span>
+            <span id="file-status-pill" class="status-pill hidden">下書き保存済(未Push)</span>
           </div>
           <div class="subheader-controls">
             <!-- Edit/Review sub-mode switcher -->
@@ -254,16 +254,21 @@
   <div id="commit-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>GitHubに保存（コミット）</h3>
+        <h3>GitHubにまとめて反映（1コミット）</h3>
         <button id="btn-commit-modal-close" class="icon-btn-sm">✕</button>
       </div>
       <div class="modal-body">
+        <div class="field-label">反映される変更ファイル:</div>
+        <ul id="commit-files-list" class="commit-files-list"></ul>
         <label class="field-label" for="commit-message-input">コミットメッセージ（空欄なら自動入力）</label>
-        <input id="commit-message-input" type="text" placeholder="例：第3話の会話シーンを修正" />
+        <input id="commit-message-input" type="text" placeholder="例：第3話の推敲とコメント追加" />
       </div>
-      <div class="modal-footer">
-        <button id="btn-commit-cancel" class="secondary-btn">キャンセル</button>
-        <button id="btn-commit-confirm" class="primary-btn">保存する</button>
+      <div class="modal-footer space-between">
+        <button id="btn-discard-drafts" class="small-btn danger-outline" title="すべてのローカル下書きを破棄してGitHub版に戻す">下書きを破棄</button>
+        <div>
+          <button id="btn-commit-cancel" class="secondary-btn">キャンセル</button>
+          <button id="btn-commit-confirm" class="primary-btn">1コミットで反映</button>
+        </div>
       </div>
     </div>
   </div>
