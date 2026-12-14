@@ -315,6 +315,53 @@ function openSettingsModal() {
   els.settingsModal.classList.remove('hidden');
 }
 
+async function pullLatest() {
+  if (hasUnsavedChanges() && !confirm('未保存の変更があります。破棄してGitHubから最新を取得しますか？')) {
+    return;
+  }
+  const currentPath = state.currentFile?.path || null;
+  const secondaryPath = state.secondaryFile?.path || null;
+
+  if (state.isDemo) {
+    await connectAndLoad();
+    showToast('最新状態を読み込みました', 'success');
+    return;
+  }
+
+  setStatus('GitHubから最新を取得中...');
+  try {
+    state.files = await state.client.listFiles();
+    await loadCommentsFromRepo();
+    renderFileTree();
+    renderSecondaryFileOptions();
+    renderComments();
+
+    if (currentPath && state.files.some((f) => f.path === currentPath)) {
+      await openFile(currentPath);
+    } else {
+      const preferred =
+        state.files.find(
+          (f) => f.path !== state.config.commentFile && /\.(md|txt)$/i.test(f.path)
+        ) || state.files[0];
+      if (preferred) {
+        await openFile(preferred.path);
+      }
+    }
+
+    if (secondaryPath && state.files.some((f) => f.path === secondaryPath)) {
+      els.secondaryFileSelect.value = secondaryPath;
+      await openSecondaryFile(secondaryPath);
+    }
+
+    showToast('GitHubから最新を取得しました (Pull)', 'success');
+    setStatus('最新状態を取得完了');
+  } catch (err) {
+    console.error(err);
+    showToast(`最新取得エラー: ${err.message}`, 'error');
+    setStatus('最新取得失敗');
+  }
+}
+
 async function connectAndLoad() {
   if (state.isDemo) {
     els.repoBadge.textContent = 'デモモード（クリックでGitHub接続）';
@@ -1333,7 +1380,8 @@ function bindEvents() {
 
   // File filter & refresh
   els.fileFilter.addEventListener('input', renderFileTree);
-  $('btn-refresh-tree').addEventListener('click', connectAndLoad);
+  $('btn-refresh-tree').addEventListener('click', pullLatest);
+  $('btn-pull').addEventListener('click', pullLatest);
   $('btn-collapse-all').addEventListener('click', () => {
     state.openFolders.clear();
     renderFileTree();
