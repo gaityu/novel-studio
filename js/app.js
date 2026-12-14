@@ -650,7 +650,8 @@ function updateSaveIndicator() {
   const currentDirty = hasUnsavedChanges();
   els.btnSave.disabled = pending === 0;
   els.unsavedDot.classList.toggle('hidden', pending === 0);
-  els.btnSaveLabel.textContent = pending > 0 ? `GitHub反映 (${pending})` : 'GitHub反映';
+  const baseLabel = isMobile() ? '反映' : 'GitHub反映';
+  els.btnSaveLabel.textContent = pending > 0 ? `${baseLabel}(${pending})` : baseLabel;
   els.fileStatusPill.classList.toggle('hidden', !currentDirty);
 }
 
