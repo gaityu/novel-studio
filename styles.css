@@ -681,6 +681,59 @@ html, body {
   tab-size: 2;
 }
 
+.editor-comments-strip {
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  padding: 6px 12px;
+  max-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.editor-comments-strip-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--warning);
+}
+
+.editor-comment-chip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background: var(--bg);
+  border-left: 3px solid var(--warning);
+  border-radius: 0 5px 5px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.editor-comment-chip:hover {
+  background: var(--bg-hover);
+}
+
+.editor-comment-chip-body {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.editor-comment-chip-line {
+  font-family: monospace;
+  font-size: 11px;
+  color: var(--warning);
+  margin-right: 6px;
+}
+
 .secondary-header {
   height: 32px;
   padding: 0 12px;

@@ -133,6 +133,7 @@ const els = {
   paneDiff: $('pane-diff'),
   paneVertical: $('pane-vertical'),
 
+  editorCommentsStrip: $('editor-comments-strip'),
   editorTextarea: $('editor-textarea'),
   reviewParagraphs: $('review-paragraphs'),
   secondaryTextarea: $('secondary-textarea'),
@@ -931,7 +932,61 @@ function setMode(mode) {
   renderActiveModeView();
 }
 
+function renderEditorCommentsStrip() {
+  if (!state.currentFile) {
+    els.editorCommentsStrip.classList.add('hidden');
+    return;
+  }
+  const editorOnlyVisible =
+    (state.mode === 'edit' && state.editSubMode === 'editor') ||
+    state.mode === 'split-file';
+
+  const openForFile = state.comments
+    .filter((c) => c.file === state.currentFile.path && !c.resolved)
+    .sort((a, b) => (a.line || 0) - (b.line || 0));
+
+  if (!editorOnlyVisible || openForFile.length === 0) {
+    els.editorCommentsStrip.classList.add('hidden');
+    return;
+  }
+
+  els.editorCommentsStrip.classList.remove('hidden');
+  els.editorCommentsStrip.innerHTML = '';
+
+  const header = document.createElement('div');
+  header.className = 'editor-comments-strip-header';
+  header.textContent = `💬 このファイルのコメント (${openForFile.length}件) — クリックで該当行へ移動`;
+  els.editorCommentsStrip.appendChild(header);
+
+  for (const c of openForFile) {
+    const chip = document.createElement('div');
+    chip.className = 'editor-comment-chip';
+
+    const body = document.createElement('div');
+    body.className = 'editor-comment-chip-body';
+    body.innerHTML = `<span class="editor-comment-chip-line">L${c.line}</span>${escapeHtml(c.body)}`;
+
+    const btnResolve = document.createElement('button');
+    btnResolve.className = 'small-btn';
+    btnResolve.textContent = '解決';
+    btnResolve.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      c.resolved = true;
+      renderComments();
+      renderFileTree();
+      renderActiveModeView();
+      await persistComments();
+    });
+
+    chip.addEventListener('click', () => jumpToLine(c.line));
+    chip.appendChild(body);
+    chip.appendChild(btnResolve);
+    els.editorCommentsStrip.appendChild(chip);
+  }
+}
+
 function renderActiveModeView() {
+  renderEditorCommentsStrip();
   if (state.mode === 'edit' && state.editSubMode !== 'editor') {
     if (state.isVertical) {
       renderVerticalView(true);
@@ -1480,6 +1535,7 @@ async function submitComment() {
   els.commentModal.classList.add('hidden');
   renderComments();
   renderFileTree();
+  renderEditorCommentsStrip();
   if (state.mode === 'edit' && state.editSubMode !== 'editor') {
     if (state.isVertical) renderVerticalView(false);
     else renderReviewView();
@@ -1542,6 +1598,7 @@ function renderComments() {
       c.resolved = !c.resolved;
       renderComments();
       renderFileTree();
+      renderEditorCommentsStrip();
       if (state.mode === 'edit' && state.editSubMode !== 'editor') {
         if (state.isVertical) renderVerticalView(false);
         else renderReviewView();
@@ -1558,6 +1615,7 @@ function renderComments() {
       state.comments = state.comments.filter((item) => item.id !== c.id);
       renderComments();
       renderFileTree();
+      renderEditorCommentsStrip();
       if (state.mode === 'edit' && state.editSubMode !== 'editor') {
         if (state.isVertical) renderVerticalView(false);
         else renderReviewView();
