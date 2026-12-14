@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Novel Studio — GitHub 小説エディタ</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btn-toggle-sidebar" class="icon-btn" title="ファイル一覧" aria-label="ファイル一覧">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand-title">Novel Studio</span>
+          <span id="repo-badge" class="repo-badge">デモモード</span>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="mode-tabs" role="tablist" aria-label="表示モード">
+          <button class="mode-tab active" data-mode="edit" title="編集モード">編集</button>
+          <button class="mode-tab" data-mode="review" title="閲覧・タップでコメント">閲覧・注釈</button>
+          <button class="mode-tab" data-mode="split-file" title="左右に2ファイル並べて表示">2ファイル</button>
+          <button class="mode-tab" data-mode="diff" title="編集前後・履歴の差分比較">差分</button>
+          <button class="mode-tab" data-mode="vertical" title="縦書きプレビュー">縦書き</button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-search" class="icon-btn" title="検索・置換 (Ctrl+F)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <button id="btn-history" class="icon-btn" title="コミット履歴">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+        </button>
+        <button id="btn-comments" class="icon-btn badge-btn" title="コメント一覧">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span id="comment-count-badge" class="badge hidden">0</span>
+        </button>
+        <button id="btn-save" class="primary-btn" title="GitHubに保存 (Ctrl+S)" disabled>
+          <span class="save-dot hidden" id="unsaved-dot"></span>
+          保存
+        </button>
+        <button id="btn-theme" class="icon-btn" title="テーマ切替">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button id="btn-settings" class="icon-btn" title="GitHub接続設定">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Search & Replace Bar -->
+    <div id="search-bar" class="search-bar hidden">
+      <div class="search-row">
+        <input id="search-input" type="text" placeholder="検索..." autocomplete="off" />
+        <span id="search-count" class="search-count">0件</span>
+        <button id="btn-search-prev" class="small-btn" title="前へ">↑</button>
+        <button id="btn-search-next" class="small-btn" title="次へ">↓</button>
+        <label class="checkbox-inline"><input id="search-regex" type="checkbox" />正規表現</label>
+        <button id="btn-search-close" class="small-btn" title="閉じる">✕</button>
+      </div>
+      <div class="search-row">
+        <input id="replace-input" type="text" placeholder="置換後の文字..." autocomplete="off" />
+        <button id="btn-replace-one" class="small-btn">置換</button>
+        <button id="btn-replace-all" class="small-btn">すべて置換</button>
+      </div>
+    </div>
+
+    <!-- Main Body -->
+    <div class="workspace">
+      <!-- Backdrop for mobile drawers -->
+      <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+
+      <!-- Left Sidebar: File Tree -->
+      <aside id="sidebar" class="sidebar">
+        <div class="panel-header">
+          <span>ファイル</span>
+          <div class="panel-actions">
+            <button id="btn-new-file" class="small-btn" title="新規ファイル">＋新規</button>
+            <button id="btn-refresh-tree" class="icon-btn-sm" title="再読み込み">↻</button>
+          </div>
+        </div>
+        <div class="sidebar-filter">
+          <input id="file-filter" type="text" placeholder="ファイル名で絞り込み..." />
+        </div>
+        <div id="file-tree" class="file-tree"></div>
+      </aside>
+
+      <!-- Center Workspace -->
+      <main class="main-area">
+        <!-- File Path & Sub-toolbar -->
+        <div class="editor-subheader">
+          <div class="current-file-info">
+            <span id="current-file-path" class="file-path">ファイルを選択してください</span>
+            <span id="file-status-pill" class="status-pill hidden">未保存</span>
+          </div>
+          <div class="subheader-controls">
+            <!-- Secondary file selector (for split-file mode) -->
+            <div id="split-file-controls" class="inline-controls hidden">
+              <label for="secondary-file-select">比較ファイル:</label>
+              <select id="secondary-file-select"></select>
+              <button id="btn-swap-panes" class="small-btn" title="左右を入れ替え">⇄</button>
+            </div>
+            <!-- Diff controls -->
+            <div id="diff-controls" class="inline-controls hidden">
+              <label for="diff-base-select">比較元:</label>
+              <select id="diff-base-select">
+                <option value="saved">最後に保存した内容（編集中との差分）</option>
+              </select>
+              <button id="btn-diff-layout" class="small-btn" title="並列/統合切替">左右並列</button>
+              <button id="btn-restore-base" class="small-btn danger-outline hidden" title="この過去バージョンを復元">この版を復元</button>
+            </div>
+            <!-- Vertical controls -->
+            <div id="vertical-controls" class="inline-controls hidden">
+              <label class="checkbox-inline"><input id="vertical-split-toggle" type="checkbox" checked />左にエディタを表示</label>
+              <button id="btn-font-dec" class="small-btn" title="文字を小さく">A-</button>
+              <button id="btn-font-inc" class="small-btn" title="文字を大きく">A+</button>
+            </div>
+            <!-- Comment selection trigger -->
+            <button id="btn-add-comment-selection" class="accent-btn-sm" title="選択中のテキストまたはカーソル行にコメントを追加">
+              ＋ コメント追加
+            </button>
+          </div>
+        </div>
+
+        <!-- Panes Container -->
+        <div id="panes-container" class="panes-container mode-edit">
+          <!-- Primary Editor Pane -->
+          <section id="pane-editor" class="pane pane-editor">
+            <textarea id="editor-textarea" class="editor-textarea" spellcheck="false" placeholder="左のファイル一覧から小説ファイルを選択してください..."></textarea>
+          </section>
+
+          <!-- Review / Tap-to-Comment Pane -->
+          <section id="pane-review" class="pane pane-review hidden">
+            <div class="review-hint">
+              💡 段落をタップすると、その箇所にすぐコメントを入れられます。コメント済みの段落は色が付きます。
+            </div>
+            <div id="review-paragraphs" class="review-paragraphs"></div>
+          </section>
+
+          <!-- Secondary File Pane (for split-file mode) -->
+          <section id="pane-secondary" class="pane pane-secondary hidden">
+            <div class="secondary-header">
+              <span id="secondary-file-label">参照ファイル</span>
+              <div class="panel-actions">
+                <button id="btn-save-secondary" class="small-btn hidden">右を保存</button>
+              </div>
+            </div>
+            <textarea id="secondary-textarea" class="editor-textarea" spellcheck="false" placeholder="比較したいファイルを選択してください..."></textarea>
+          </section>
+
+          <!-- Diff Pane -->
+          <section id="pane-diff" class="pane pane-diff hidden">
+            <div id="diff-summary" class="diff-summary"></div>
+            <div id="diff-view" class="diff-view"></div>
+          </section>
+
+          <!-- Vertical Preview Pane -->
+          <section id="pane-vertical" class="pane pane-vertical hidden">
+            <div id="vertical-content" class="vertical-content"></div>
+          </section>
+        </div>
+
+        <!-- Status Bar -->
+        <footer class="statusbar">
+          <div class="status-left">
+            <span id="stat-chars">0 文字</span>
+            <span class="sep">|</span>
+            <span id="stat-lines">0 行</span>
+            <span id="stat-selection" class="hidden"></span>
+          </div>
+          <div class="status-right">
+            <span id="status-message">準備完了</span>
+          </div>
+        </footer>
+      </main>
+
+      <!-- Right Drawer: Comments Panel -->
+      <aside id="comments-panel" class="right-drawer hidden">
+        <div class="panel-header">
+          <span>コメント</span>
+          <div class="panel-actions">
+            <button id="btn-copy-ai-prompt" class="small-btn" title="未解決コメントをAI用プロンプトとしてコピー">AI用にコピー</button>
+            <button id="btn-close-comments" class="icon-btn-sm" title="閉じる">✕</button>
+          </div>
+        </div>
+        <div class="comments-filter-bar">
+          <label class="checkbox-inline"><input id="filter-current-file" type="checkbox" checked />このファイルのみ</label>
+          <label class="checkbox-inline"><input id="filter-show-resolved" type="checkbox" />解決済も表示</label>
+        </div>
+        <div id="comments-list" class="comments-list"></div>
+      </aside>
+
+      <!-- Right Drawer: History Panel -->
+      <aside id="history-panel" class="right-drawer hidden">
+        <div class="panel-header">
+          <span>コミット履歴</span>
+          <div class="panel-actions">
+            <button id="btn-refresh-history" class="icon-btn-sm" title="更新">↻</button>
+            <button id="btn-close-history" class="icon-btn-sm" title="閉じる">✕</button>
+          </div>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </aside>
+    </div>
+
+    <!-- Mobile Bottom Mode Bar -->
+    <nav class="mobile-bottom-bar" aria-label="モバイル表示切替">
+      <button class="mobile-tab active" data-mode="edit">編集</button>
+      <button class="mobile-tab" data-mode="review">注釈</button>
+      <button class="mobile-tab" data-mode="split-file">2画面</button>
+      <button class="mobile-tab" data-mode="diff">差分</button>
+      <button class="mobile-tab" data-mode="vertical">縦書き</button>
+    </nav>
+  </div>
+
+  <!-- Floating Comment Modal -->
+  <div id="comment-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>コメントを追加</h3>
+        <button id="btn-comment-modal-close" class="icon-btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="quote-preview-label">対象箇所（自動引用・編集不要）:</div>
+        <blockquote id="comment-quote-preview" class="quote-preview"></blockquote>
+        <input type="hidden" id="comment-line-input" />
+        <label class="field-label" for="comment-body-input">コメント・AIへの修正指示</label>
+        <textarea id="comment-body-input" rows="4" placeholder="例：ここの感情描写をもう少し丁寧に。直前の会話と少し矛盾しているかも。"></textarea>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-comment-cancel" class="secondary-btn">キャンセル</button>
+        <button id="btn-comment-submit" class="primary-btn">コメントを保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save / Commit Modal -->
+  <div id="commit-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>GitHubに保存（コミット）</h3>
+        <button id="btn-commit-modal-close" class="icon-btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="commit-message-input">コミットメッセージ（空欄なら自動入力）</label>
+        <input id="commit-message-input" type="text" placeholder="例：第3話の会話シーンを修正" />
+      </div>
+      <div class="modal-footer">
+        <button id="btn-commit-cancel" class="secondary-btn">キャンセル</button>
+        <button id="btn-commit-confirm" class="primary-btn">保存する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- New File Modal -->
+  <div id="newfile-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>新規ファイル作成</h3>
+        <button id="btn-newfile-modal-close" class="icon-btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="newfile-path-input">ファイルパス（例: chapters/04.md）</label>
+        <input id="newfile-path-input" type="text" placeholder="chapters/episode_01.md" />
+      </div>
+      <div class="modal-footer">
+        <button id="btn-newfile-cancel" class="secondary-btn">キャンセル</button>
+        <button id="btn-newfile-confirm" class="primary-btn">作成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3>GitHub 接続設定</h3>
+        <button id="btn-settings-modal-close" class="icon-btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="help-text">
+          小説が入っているGitHubリポジトリに接続します。設定はこのブラウザ（localStorage）にのみ保存されます。
+        </p>
+        <div class="form-grid">
+          <div>
+            <label class="field-label" for="cfg-owner">ユーザー名 / Owner</label>
+            <input id="cfg-owner" type="text" placeholder="例: your-github-id" />
+          </div>
+          <div>
+            <label class="field-label" for="cfg-repo">リポジトリ名</label>
+            <input id="cfg-repo" type="text" placeholder="例: my-novel" />
+          </div>
+          <div>
+            <label class="field-label" for="cfg-branch">ブランチ名</label>
+            <input id="cfg-branch" type="text" value="main" placeholder="main" />
+          </div>
+          <div>
+            <label class="field-label" for="cfg-comment-file">コメント保存先ファイル</label>
+            <input id="cfg-comment-file" type="text" value="REVIEW_COMMENTS.md" placeholder="REVIEW_COMMENTS.md" />
+          </div>
+        </div>
+        <label class="field-label" for="cfg-token">GitHub Personal Access Token (Fine-grained PAT)</label>
+        <input id="cfg-token" type="password" placeholder="github_pat_..." autocomplete="off" />
+        <p class="help-text small">
+          ※ GitHubの「Settings → Developer settings → Personal access tokens → Fine-grained tokens」で、対象リポジトリのみに <strong>Contents: Read and write</strong> 権限を付与して発行してください。
+        </p>
+      </div>
+      <div class="modal-footer space-between">
+        <button id="btn-use-demo" class="secondary-btn">デモモードで試す</button>
+        <div>
+          <button id="btn-settings-cancel" class="secondary-btn">キャンセル</button>
+          <button id="btn-settings-save" class="primary-btn">接続して保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

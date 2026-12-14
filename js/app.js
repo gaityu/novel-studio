@@ -1,0 +1,1424 @@
+import { GitHubClient } from './github.js';
+import { buildDiff, escapeHtml } from './diff.js';
+import {
+  generateCommentId,
+  formatTimestamp,
+  serializeCommentsMarkdown,
+  parseCommentsMarkdown,
+  buildAiPrompt,
+} from './comments.js';
+
+const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
+const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
+
+const DEMO_FILES = {
+  'chapters/01_prologue.md': `# 第一話　雨上がりの駅舎
+
+　プラットフォームの屋根から落ちる雫が、アスファルトに小さな波紋を広げていた。
+　｜暁斗《あきと》は改札の手前で立ち止まり、濡れた切符をポケットの奥へ押し込んだ。
+
+「本当に、これでよかったのか？」
+
+　誰にともなく呟いた声は、遠くを走る最終電車の走行音にかき消された。
+　振り返れば、街の灯りはまだ温かく見えた。けれど、あの部屋に戻る理由だけは、もうどこにも残っていなかった。
+
+　ポケットの中でスマートフォンが短く震える。画面には見覚えのある名前が浮かんでいた。`,
+  'settings/characters.md': `# キャラクター設定
+
+## 暁斗（あきと）
+- 年齢：24歳
+- 性格：慎重だが、一度決めたら頑固。
+- 口調：独白は少し硬め。親しい相手には砕ける。
+
+## 紗良（さら）
+- 年齢：23歳
+- 役割：暁斗の幼馴染。物語の冒頭でメッセージを送ってくる人物。
+- 秘密：暁斗が街を出る本当の理由をすでに知っている。`,
+  'REVIEW_COMMENTS.md': `# 小説レビューコメント
+
+> このファイルは Novel Studio により自動管理されています。
+
+## chapters/01_prologue.md
+
+### [open] L6 | 2026-12-15 01:00 <!-- id:demo_c1 -->
+> 「本当に、これでよかったのか？」
+
+独白が少し直接的すぎるかも。迷いを仕草や情景で表現したい。
+`,
+};
+
+const DEMO_HISTORY = {
+  'chapters/01_prologue.md': [
+    {
+      sha: 'demo_v2',
+      shortSha: 'a1b2c3d',
+      message: '第1話：スマートフォンの描写を追加',
+      date: '2026-12-15T00:30:00Z',
+      author: 'AI Writer',
+      content: DEMO_FILES['chapters/01_prologue.md'],
+    },
+    {
+      sha: 'demo_v1',
+      shortSha: '9f8e7d6',
+      message: '第1話：初稿作成',
+      date: '2026-12-14T22:10:00Z',
+      author: 'AI Writer',
+      content: `# 第一話　雨の駅
+
+　プラットフォームの屋根から雨が落ちていた。
+　暁斗は改札の手前で立ち止まり、切符をポケットにしまった。
+
+「本当に、これでよかったのか？」
+
+　誰にともなく呟いた声は、電車の音にかき消された。
+　振り返れば街の灯りが見えたが、戻る理由はもうなかった。`,
+    },
+  ],
+};
+
+// App State
+const state = {
+  mode: 'edit', // edit | review | split-file | diff | vertical
+  isDemo: true,
+  config: {
+    owner: '',
+    repo: '',
+    branch: 'main',
+    token: '',
+    commentFile: 'REVIEW_COMMENTS.md',
+  },
+  client: null,
+  files: [], // [{ path, sha }]
+  currentFile: null, // { path, sha, savedContent, content }
+  secondaryFile: null, // { path, sha, savedContent, content }
+  commits: [], // commit list for currentFile
+  diffBaseKey: 'saved', // 'saved' or commit sha
+  diffBaseContent: '',
+  diffLayout: window.innerWidth <= 820 ? 'unified' : 'side-by-side',
+  comments: [],
+  commentsSha: null,
+  fontSize: 16,
+  searchMatches: [],
+  searchIndex: -1,
+};
+
+// DOM References
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  repoBadge: $('repo-badge'),
+  sidebar: $('sidebar'),
+  drawerBackdrop: $('drawer-backdrop'),
+  fileFilter: $('file-filter'),
+  fileTree: $('file-tree'),
+  currentFilePath: $('current-file-path'),
+  fileStatusPill: $('file-status-pill'),
+  unsavedDot: $('unsaved-dot'),
+  btnSave: $('btn-save'),
+
+  panesContainer: $('panes-container'),
+  paneEditor: $('pane-editor'),
+  paneReview: $('pane-review'),
+  paneSecondary: $('pane-secondary'),
+  paneDiff: $('pane-diff'),
+  paneVertical: $('pane-vertical'),
+
+  editorTextarea: $('editor-textarea'),
+  reviewParagraphs: $('review-paragraphs'),
+  secondaryTextarea: $('secondary-textarea'),
+  secondaryFileLabel: $('secondary-file-label'),
+  secondaryFileSelect: $('secondary-file-select'),
+  btnSaveSecondary: $('btn-save-secondary'),
+
+  splitFileControls: $('split-file-controls'),
+  diffControls: $('diff-controls'),
+  diffBaseSelect: $('diff-base-select'),
+  btnDiffLayout: $('btn-diff-layout'),
+  btnRestoreBase: $('btn-restore-base'),
+  diffSummary: $('diff-summary'),
+  diffView: $('diff-view'),
+
+  verticalControls: $('vertical-controls'),
+  verticalSplitToggle: $('vertical-split-toggle'),
+  verticalContent: $('vertical-content'),
+
+  commentsPanel: $('comments-panel'),
+  commentsList: $('comments-list'),
+  commentCountBadge: $('comment-count-badge'),
+  filterCurrentFile: $('filter-current-file'),
+  filterShowResolved: $('filter-show-resolved'),
+
+  historyPanel: $('history-panel'),
+  historyList: $('history-list'),
+
+  searchBar: $('search-bar'),
+  searchInput: $('search-input'),
+  replaceInput: $('replace-input'),
+  searchRegex: $('search-regex'),
+  searchCount: $('search-count'),
+
+  statChars: $('stat-chars'),
+  statLines: $('stat-lines'),
+  statSelection: $('stat-selection'),
+  statusMessage: $('status-message'),
+
+  commentModal: $('comment-modal'),
+  commentQuotePreview: $('comment-quote-preview'),
+  commentLineInput: $('comment-line-input'),
+  commentBodyInput: $('comment-body-input'),
+
+  commitModal: $('commit-modal'),
+  commitMessageInput: $('commit-message-input'),
+
+  newfileModal: $('newfile-modal'),
+  newfilePathInput: $('newfile-path-input'),
+
+  settingsModal: $('settings-modal'),
+  cfgOwner: $('cfg-owner'),
+  cfgRepo: $('cfg-repo'),
+  cfgBranch: $('cfg-branch'),
+  cfgCommentFile: $('cfg-comment-file'),
+  cfgToken: $('cfg-token'),
+
+  toastContainer: $('toast-container'),
+};
+
+// Utilities
+function showToast(message, type = 'info') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  els.toastContainer.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, 3400);
+}
+
+function setStatus(msg) {
+  els.statusMessage.textContent = msg;
+}
+
+function isMobile() {
+  return window.innerWidth <= 820;
+}
+
+function formatDateShort(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return isoStr;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function getCursorLine(textarea) {
+  const pos = textarea.selectionStart || 0;
+  return textarea.value.slice(0, pos).split('\n').length;
+}
+
+function getLineText(content, lineNum) {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  return lines[Math.max(0, Math.min(lines.length - 1, lineNum - 1))] || '';
+}
+
+function jumpToLine(lineNum) {
+  if (!state.currentFile) return;
+  const lines = els.editorTextarea.value.split('\n');
+  let offset = 0;
+  for (let i = 0; i < Math.min(lineNum - 1, lines.length); i++) {
+    offset += lines[i].length + 1;
+  }
+  const lineLen = (lines[lineNum - 1] || '').length;
+  if (state.mode === 'review') {
+    const target = els.reviewParagraphs.querySelector(`[data-line="${lineNum}"]`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+  }
+  if (state.mode !== 'edit' && state.mode !== 'split-file' && state.mode !== 'vertical') {
+    setMode('edit');
+  }
+  els.editorTextarea.focus();
+  els.editorTextarea.setSelectionRange(offset, offset + lineLen);
+  // Approximate scroll position
+  const ratio = Math.max(0, (lineNum - 3) / Math.max(1, lines.length));
+  els.editorTextarea.scrollTop = els.editorTextarea.scrollHeight * ratio;
+}
+
+// Theme
+function initTheme() {
+  const saved = localStorage.getItem(STORAGE_KEY_THEME) || 'dark';
+  document.documentElement.setAttribute('data-theme', saved);
+}
+
+function toggleTheme() {
+  const current = document.documentElement.getAttribute('data-theme') || 'dark';
+  const next = current === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem(STORAGE_KEY_THEME, next);
+}
+
+// Drawers
+function closeAllMobileDrawers() {
+  if (isMobile()) {
+    els.sidebar.classList.add('collapsed');
+    els.commentsPanel.classList.add('hidden');
+    els.historyPanel.classList.add('hidden');
+    els.drawerBackdrop.classList.add('hidden');
+  }
+}
+
+function updateBackdrop() {
+  if (!isMobile()) {
+    els.drawerBackdrop.classList.add('hidden');
+    return;
+  }
+  const anyOpen =
+    !els.sidebar.classList.contains('collapsed') ||
+    !els.commentsPanel.classList.contains('hidden') ||
+    !els.historyPanel.classList.contains('hidden');
+  els.drawerBackdrop.classList.toggle('hidden', !anyOpen);
+}
+
+// Config & Connection
+function loadConfig() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CONFIG);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed.owner && parsed.repo && parsed.token) {
+        state.config = {
+          owner: parsed.owner,
+          repo: parsed.repo,
+          branch: parsed.branch || 'main',
+          token: parsed.token,
+          commentFile: parsed.commentFile || 'REVIEW_COMMENTS.md',
+        };
+        state.isDemo = false;
+        state.client = new GitHubClient(state.config);
+        return true;
+      }
+    }
+  } catch {
+    // ignore corrupted storage
+  }
+  return false;
+}
+
+function openSettingsModal() {
+  els.cfgOwner.value = state.config.owner || '';
+  els.cfgRepo.value = state.config.repo || '';
+  els.cfgBranch.value = state.config.branch || 'main';
+  els.cfgCommentFile.value = state.config.commentFile || 'REVIEW_COMMENTS.md';
+  els.cfgToken.value = state.config.token || '';
+  els.settingsModal.classList.remove('hidden');
+}
+
+async function connectAndLoad() {
+  if (state.isDemo) {
+    els.repoBadge.textContent = 'デモモード（クリックでGitHub接続）';
+    state.files = Object.keys(DEMO_FILES)
+      .map((path) => ({ path, sha: 'demo' }))
+      .sort((a, b) => a.path.localeCompare(b.path, 'ja'));
+    state.comments = parseCommentsMarkdown(DEMO_FILES[state.config.commentFile] || '');
+    renderFileTree();
+    renderSecondaryFileOptions();
+    renderComments();
+    await openFile('chapters/01_prologue.md');
+    setStatus('デモモードで起動しました');
+    return;
+  }
+
+  els.repoBadge.textContent = `${state.config.owner}/${state.config.repo}`;
+  setStatus('リポジトリを読み込み中...');
+  try {
+    state.files = await state.client.listFiles();
+    await loadCommentsFromRepo();
+    renderFileTree();
+    renderSecondaryFileOptions();
+    renderComments();
+
+    // Open first novel file automatically if nothing is open
+    const preferred =
+      state.files.find(
+        (f) => f.path !== state.config.commentFile && /\.(md|txt)$/i.test(f.path)
+      ) || state.files[0];
+    if (preferred) {
+      await openFile(preferred.path);
+    }
+    setStatus('GitHubに接続しました');
+  } catch (err) {
+    console.error(err);
+    showToast(`接続エラー: ${err.message}`, 'error');
+    setStatus('接続エラー');
+  }
+}
+
+async function loadCommentsFromRepo() {
+  if (state.isDemo) {
+    state.comments = parseCommentsMarkdown(DEMO_FILES[state.config.commentFile] || '');
+    return;
+  }
+  const commentPath = state.config.commentFile;
+  const exists = state.files.some((f) => f.path === commentPath);
+  if (!exists) {
+    state.comments = [];
+    state.commentsSha = null;
+    return;
+  }
+  try {
+    const file = await state.client.getFile(commentPath);
+    state.commentsSha = file.sha;
+    state.comments = parseCommentsMarkdown(file.content);
+  } catch (err) {
+    if (err.status === 404) {
+      state.comments = [];
+      state.commentsSha = null;
+    } else {
+      throw err;
+    }
+  }
+}
+
+async function persistComments(commitMsg) {
+  const md = serializeCommentsMarkdown(state.comments);
+  if (state.isDemo) {
+    DEMO_FILES[state.config.commentFile] = md;
+    return;
+  }
+  const res = await state.client.saveFile(
+    state.config.commentFile,
+    md,
+    commitMsg || 'Update review comments',
+    state.commentsSha
+  );
+  state.commentsSha = res.sha;
+  if (!state.files.some((f) => f.path === state.config.commentFile)) {
+    state.files.push({ path: state.config.commentFile, sha: res.sha });
+    state.files.sort((a, b) => a.path.localeCompare(b.path, 'ja'));
+    renderFileTree();
+  }
+}
+
+// File Tree Rendering
+function buildTreeStructure(files) {
+  const root = { name: '', folders: new Map(), files: [] };
+  for (const f of files) {
+    const parts = f.path.split('/');
+    let node = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const dir = parts[i];
+      if (!node.folders.has(dir)) {
+        node.folders.set(dir, { name: dir, folders: new Map(), files: [] });
+      }
+      node = node.folders.get(dir);
+    }
+    node.files.push({ name: parts[parts.length - 1], path: f.path });
+  }
+  return root;
+}
+
+function renderFileTree() {
+  const filter = (els.fileFilter.value || '').trim().toLowerCase();
+  const filtered = state.files.filter((f) => !filter || f.path.toLowerCase().includes(filter));
+  const root = buildTreeStructure(filtered);
+
+  const openCommentCounts = new Map();
+  for (const c of state.comments) {
+    if (!c.resolved) {
+      openCommentCounts.set(c.file, (openCommentCounts.get(c.file) || 0) + 1);
+    }
+  }
+
+  els.fileTree.innerHTML = '';
+
+  const renderNode = (node, container) => {
+    const folderNames = Array.from(node.folders.keys()).sort((a, b) => a.localeCompare(b, 'ja'));
+    for (const dirName of folderNames) {
+      const folderNode = node.folders.get(dirName);
+      const wrapper = document.createElement('div');
+      wrapper.className = 'tree-folder';
+
+      const header = document.createElement('div');
+      header.className = 'tree-folder-header';
+      header.innerHTML = `<span>▾</span><span>📁 ${escapeHtml(dirName)}</span>`;
+      header.addEventListener('click', () => {
+        wrapper.classList.toggle('closed');
+        header.firstChild.textContent = wrapper.classList.contains('closed') ? '▸' : '▾';
+      });
+
+      const children = document.createElement('div');
+      children.className = 'tree-folder-children';
+      renderNode(folderNode, children);
+
+      wrapper.appendChild(header);
+      wrapper.appendChild(children);
+      container.appendChild(wrapper);
+    }
+
+    for (const file of node.files) {
+      const item = document.createElement('div');
+      item.className = 'tree-file';
+      if (state.currentFile && state.currentFile.path === file.path) {
+        item.classList.add('active');
+      }
+      const count = openCommentCounts.get(file.path) || 0;
+      item.innerHTML = `
+        <span class="tree-file-name" title="${escapeHtml(file.path)}">📄 ${escapeHtml(file.name)}</span>
+        ${count > 0 ? `<span class="tree-file-badge">${count}</span>` : ''}
+      `;
+      item.addEventListener('click', async () => {
+        if (hasUnsavedChanges() && !confirm('未保存の変更があります。破棄して別ファイルを開きますか？')) {
+          return;
+        }
+        await openFile(file.path);
+        closeAllMobileDrawers();
+      });
+      container.appendChild(item);
+    }
+  };
+
+  if (filtered.length === 0) {
+    els.fileTree.innerHTML = '<div class="empty-state">ファイルが見つかりません</div>';
+    return;
+  }
+
+  renderNode(root, els.fileTree);
+}
+
+function renderSecondaryFileOptions() {
+  const prev = els.secondaryFileSelect.value;
+  els.secondaryFileSelect.innerHTML = '<option value="">-- ファイルを選択 --</option>';
+  for (const f of state.files) {
+    const opt = document.createElement('option');
+    opt.value = f.path;
+    opt.textContent = f.path;
+    els.secondaryFileSelect.appendChild(opt);
+  }
+  if (prev && state.files.some((f) => f.path === prev)) {
+    els.secondaryFileSelect.value = prev;
+  } else {
+    const alt = state.files.find(
+      (f) => (!state.currentFile || f.path !== state.currentFile.path) && /\.(md|txt)$/i.test(f.path)
+    );
+    if (alt) els.secondaryFileSelect.value = alt.path;
+  }
+}
+
+// File Open & Save
+function hasUnsavedChanges() {
+  return Boolean(state.currentFile && state.currentFile.content !== state.currentFile.savedContent);
+}
+
+function updateSaveIndicator() {
+  const dirty = hasUnsavedChanges();
+  els.btnSave.disabled = !dirty;
+  els.unsavedDot.classList.toggle('hidden', !dirty);
+  els.fileStatusPill.classList.toggle('hidden', !dirty);
+}
+
+async function openFile(path) {
+  setStatus(`${path} を読み込み中...`);
+  try {
+    let content = '';
+    let sha = 'demo';
+    if (state.isDemo) {
+      content = DEMO_FILES[path] ?? '';
+    } else {
+      const data = await state.client.getFile(path);
+      content = data.content;
+      sha = data.sha;
+    }
+
+    state.currentFile = {
+      path,
+      sha,
+      savedContent: content,
+      content,
+    };
+    state.diffBaseKey = 'saved';
+    state.diffBaseContent = content;
+
+    els.currentFilePath.textContent = path;
+    els.editorTextarea.value = content;
+    updateSaveIndicator();
+    updateStats();
+    renderFileTree();
+    renderComments();
+    await loadCommitsForCurrentFile();
+    renderActiveModeView();
+    setStatus(`${path} を開きました`);
+  } catch (err) {
+    console.error(err);
+    showToast(`読み込み失敗: ${err.message}`, 'error');
+    setStatus('読み込み失敗');
+  }
+}
+
+async function openSecondaryFile(path) {
+  if (!path) {
+    state.secondaryFile = null;
+    els.secondaryFileLabel.textContent = '参照ファイル';
+    els.secondaryTextarea.value = '';
+    els.btnSaveSecondary.classList.add('hidden');
+    return;
+  }
+  try {
+    let content = '';
+    let sha = 'demo';
+    if (state.isDemo) {
+      content = DEMO_FILES[path] ?? '';
+    } else {
+      const data = await state.client.getFile(path);
+      content = data.content;
+      sha = data.sha;
+    }
+    state.secondaryFile = { path, sha, savedContent: content, content };
+    els.secondaryFileLabel.textContent = path;
+    els.secondaryTextarea.value = content;
+    els.btnSaveSecondary.classList.add('hidden');
+  } catch (err) {
+    showToast(`比較ファイル読み込み失敗: ${err.message}`, 'error');
+  }
+}
+
+async function saveCurrentFile(commitMessage) {
+  if (!state.currentFile) return;
+  const { path, content, sha } = state.currentFile;
+  const msg = commitMessage || `Update ${path}`;
+  setStatus('保存中...');
+  try {
+    if (state.isDemo) {
+      DEMO_FILES[path] = content;
+      if (!DEMO_HISTORY[path]) DEMO_HISTORY[path] = [];
+      DEMO_HISTORY[path].unshift({
+        sha: `demo_${Date.now()}`,
+        shortSha: Math.random().toString(16).slice(2, 9),
+        message: msg,
+        date: new Date().toISOString(),
+        author: 'You',
+        content,
+      });
+    } else {
+      const res = await state.client.saveFile(path, content, msg, sha);
+      state.currentFile.sha = res.sha;
+    }
+
+    state.currentFile.savedContent = content;
+    if (state.diffBaseKey === 'saved') {
+      state.diffBaseContent = content;
+    }
+    updateSaveIndicator();
+    await loadCommitsForCurrentFile();
+    renderActiveModeView();
+    showToast('保存しました', 'success');
+    setStatus('保存完了');
+  } catch (err) {
+    console.error(err);
+    showToast(`保存エラー: ${err.message}`, 'error');
+    setStatus('保存失敗');
+  }
+}
+
+async function saveSecondaryFile() {
+  if (!state.secondaryFile) return;
+  const { path, content, sha } = state.secondaryFile;
+  setStatus(`${path} を保存中...`);
+  try {
+    if (state.isDemo) {
+      DEMO_FILES[path] = content;
+    } else {
+      const res = await state.client.saveFile(path, content, `Update ${path}`, sha);
+      state.secondaryFile.sha = res.sha;
+    }
+    state.secondaryFile.savedContent = content;
+    els.btnSaveSecondary.classList.add('hidden');
+    showToast(`${path} を保存しました`, 'success');
+    setStatus('保存完了');
+  } catch (err) {
+    showToast(`保存エラー: ${err.message}`, 'error');
+  }
+}
+
+// Commits & History
+async function loadCommitsForCurrentFile() {
+  if (!state.currentFile) return;
+  const path = state.currentFile.path;
+  try {
+    if (state.isDemo) {
+      state.commits = DEMO_HISTORY[path] || [];
+    } else {
+      state.commits = await state.client.getCommits(path, 20);
+    }
+  } catch {
+    state.commits = [];
+  }
+  renderDiffBaseOptions();
+  renderHistoryPanel();
+}
+
+function renderDiffBaseOptions() {
+  const prev = state.diffBaseKey;
+  els.diffBaseSelect.innerHTML =
+    '<option value="saved">最後に保存した内容（編集中との差分）</option>';
+  for (const c of state.commits) {
+    const opt = document.createElement('option');
+    opt.value = c.sha;
+    opt.textContent = `${c.shortSha} (${formatDateShort(c.date)}) ${c.message}`;
+    els.diffBaseSelect.appendChild(opt);
+  }
+  if (prev === 'saved' || state.commits.some((c) => c.sha === prev)) {
+    els.diffBaseSelect.value = prev;
+  } else {
+    state.diffBaseKey = 'saved';
+  }
+}
+
+function renderHistoryPanel() {
+  els.historyList.innerHTML = '';
+  if (!state.commits.length) {
+    els.historyList.innerHTML = '<div class="empty-state">コミット履歴がありません</div>';
+    return;
+  }
+  for (const c of state.commits) {
+    const item = document.createElement('div');
+    item.className = 'history-item';
+    item.innerHTML = `
+      <div class="history-msg">${escapeHtml(c.message)}</div>
+      <div class="history-meta">
+        <span>${escapeHtml(c.shortSha)} · ${escapeHtml(c.author)}</span>
+        <span>${escapeHtml(formatDateShort(c.date))}</span>
+      </div>
+    `;
+    item.addEventListener('click', async () => {
+      await selectDiffBase(c.sha);
+      setMode('diff');
+      closeAllMobileDrawers();
+    });
+    els.historyList.appendChild(item);
+  }
+}
+
+async function selectDiffBase(key) {
+  if (!state.currentFile) return;
+  state.diffBaseKey = key;
+  els.diffBaseSelect.value = key;
+  if (key === 'saved') {
+    state.diffBaseContent = state.currentFile.savedContent;
+    els.btnRestoreBase.classList.add('hidden');
+  } else {
+    setStatus('過去バージョンを取得中...');
+    try {
+      if (state.isDemo) {
+        const hit = (DEMO_HISTORY[state.currentFile.path] || []).find((c) => c.sha === key);
+        state.diffBaseContent = hit ? hit.content : '';
+      } else {
+        const file = await state.client.getFile(state.currentFile.path, key);
+        state.diffBaseContent = file.content;
+      }
+      els.btnRestoreBase.classList.remove('hidden');
+      setStatus('過去バージョンを読み込みました');
+    } catch (err) {
+      showToast(`履歴取得エラー: ${err.message}`, 'error');
+      return;
+    }
+  }
+  renderDiffView();
+}
+
+// View Modes
+function setMode(mode) {
+  state.mode = mode;
+
+  // Update tab highlights
+  document.querySelectorAll('.mode-tab, .mobile-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === mode);
+  });
+
+  // Hide all mode-specific controls & panes
+  els.splitFileControls.classList.add('hidden');
+  els.diffControls.classList.add('hidden');
+  els.verticalControls.classList.add('hidden');
+
+  els.paneEditor.classList.add('hidden');
+  els.paneReview.classList.add('hidden');
+  els.paneSecondary.classList.add('hidden');
+  els.paneDiff.classList.add('hidden');
+  els.paneVertical.classList.add('hidden');
+
+  els.panesContainer.className = `panes-container mode-${mode}`;
+
+  if (mode === 'edit') {
+    els.paneEditor.classList.remove('hidden');
+  } else if (mode === 'review') {
+    els.paneReview.classList.remove('hidden');
+  } else if (mode === 'split-file') {
+    els.splitFileControls.classList.remove('hidden');
+    els.paneEditor.classList.remove('hidden');
+    els.paneSecondary.classList.remove('hidden');
+    if (!state.secondaryFile && els.secondaryFileSelect.value) {
+      openSecondaryFile(els.secondaryFileSelect.value);
+    }
+  } else if (mode === 'diff') {
+    els.diffControls.classList.remove('hidden');
+    els.paneDiff.classList.remove('hidden');
+  } else if (mode === 'vertical') {
+    els.verticalControls.classList.remove('hidden');
+    if (els.verticalSplitToggle.checked && !isMobile()) {
+      els.paneEditor.classList.remove('hidden');
+    }
+    els.paneVertical.classList.remove('hidden');
+  }
+
+  renderActiveModeView();
+}
+
+function renderActiveModeView() {
+  if (state.mode === 'review') {
+    renderReviewView();
+  } else if (state.mode === 'diff') {
+    renderDiffView();
+  } else if (state.mode === 'vertical') {
+    renderVerticalView();
+  }
+}
+
+// Review View (Tap any line to comment)
+function renderReviewView() {
+  if (!state.currentFile) {
+    els.reviewParagraphs.innerHTML = '<div class="empty-state">ファイルを選択してください</div>';
+    return;
+  }
+  const lines = state.currentFile.content.replace(/\r\n/g, '\n').split('\n');
+  const fileComments = state.comments.filter(
+    (c) => c.file === state.currentFile.path && !c.resolved
+  );
+  const byLine = new Map();
+  for (const c of fileComments) {
+    byLine.set(c.line, (byLine.get(c.line) || 0) + 1);
+  }
+
+  const frag = document.createDocumentFragment();
+  lines.forEach((text, i) => {
+    const lineNum = i + 1;
+    const count = byLine.get(lineNum) || 0;
+    const div = document.createElement('div');
+    div.className = `review-line${count > 0 ? ' has-comment' : ''}`;
+    div.dataset.line = String(lineNum);
+
+    const numSpan = document.createElement('span');
+    numSpan.className = 'review-line-num';
+    numSpan.textContent = String(lineNum);
+    div.appendChild(numSpan);
+
+    const contentSpan = document.createElement('span');
+    contentSpan.textContent = text || ' ';
+    div.appendChild(contentSpan);
+
+    if (count > 0) {
+      const badge = document.createElement('span');
+      badge.className = 'review-line-badge';
+      badge.textContent = `💬 ${count}`;
+      div.appendChild(badge);
+    }
+
+    div.addEventListener('click', () => {
+      const sel = window.getSelection()?.toString().trim();
+      openCommentModal(lineNum, sel || text.trim());
+    });
+    frag.appendChild(div);
+  });
+
+  els.reviewParagraphs.innerHTML = '';
+  els.reviewParagraphs.appendChild(frag);
+}
+
+// Diff View
+function renderDiffView() {
+  if (!state.currentFile) {
+    els.diffSummary.textContent = '';
+    els.diffView.innerHTML = '<div class="empty-state">ファイルを選択してください</div>';
+    return;
+  }
+
+  const baseText = state.diffBaseKey === 'saved' ? state.currentFile.savedContent : state.diffBaseContent;
+  const currentText = state.currentFile.content;
+  const { rows, added, deleted } = buildDiff(baseText, currentText);
+
+  els.btnDiffLayout.textContent = state.diffLayout === 'side-by-side' ? '左右並列' : '縦並び(統合)';
+  els.diffSummary.innerHTML = `
+    <span>変更概要:</span>
+    <span class="diff-stat-add">+${added} 行</span>
+    <span class="diff-stat-del">-${deleted} 行</span>
+    ${added === 0 && deleted === 0 ? '<span>（差分はありません）</span>' : ''}
+  `;
+
+  if (state.diffLayout === 'side-by-side') {
+    let html = '<table class="diff-table"><tbody>';
+    for (const r of rows) {
+      const oldClass =
+        r.type === 'delete' || r.type === 'change'
+          ? 'diff-cell-del'
+          : r.type === 'insert'
+            ? 'diff-cell-empty'
+            : '';
+      const newClass =
+        r.type === 'insert' || r.type === 'change'
+          ? 'diff-cell-add'
+          : r.type === 'delete'
+            ? 'diff-cell-empty'
+            : '';
+      html += `<tr>
+        <td class="diff-ln ${oldClass}">${r.oldLn ?? ''}</td>
+        <td class="${oldClass}">${r.oldHtml || '&nbsp;'}</td>
+        <td class="diff-ln ${newClass}">${r.newLn ?? ''}</td>
+        <td class="${newClass}">${r.newHtml || '&nbsp;'}</td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    els.diffView.innerHTML = html;
+  } else {
+    let html = '';
+    for (const r of rows) {
+      if (r.type === 'equal') {
+        html += `<div class="diff-unified-row"><span class="diff-unified-sign"> </span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+      } else if (r.type === 'delete') {
+        html += `<div class="diff-unified-row diff-cell-del"><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
+      } else if (r.type === 'insert') {
+        html += `<div class="diff-unified-row diff-cell-add"><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+      } else {
+        html += `<div class="diff-unified-row diff-cell-del"><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-cell-add"><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+      }
+    }
+    els.diffView.innerHTML = html;
+  }
+}
+
+// Vertical Novel Preview (with Japanese ruby support)
+function formatNovelLineHtml(rawLine) {
+  let html = escapeHtml(rawLine);
+  // Explicit ruby: ｜漢字《かんじ》 or |漢字《かんじ》
+  html = html.replace(/[｜|]([^《\n]+)《([^》\n]+)》/g, '<ruby>$1<rt>$2</rt></ruby>');
+  // Implicit kanji ruby: 漢字《かんじ》
+  html = html.replace(/([一-龥々ヶ]+)《([^》\n]+)》/g, '<ruby>$1<rt>$2</rt></ruby>');
+  return html || '&nbsp;';
+}
+
+function renderVerticalView() {
+  if (!state.currentFile) {
+    els.verticalContent.innerHTML = '';
+    return;
+  }
+  const lines = state.currentFile.content.replace(/\r\n/g, '\n').split('\n');
+  const html = lines
+    .map((line) => {
+      if (line.startsWith('### ')) return `<h3>${formatNovelLineHtml(line.slice(4))}</h3>`;
+      if (line.startsWith('## ')) return `<h2>${formatNovelLineHtml(line.slice(3))}</h2>`;
+      if (line.startsWith('# ')) return `<h1>${formatNovelLineHtml(line.slice(2))}</h1>`;
+      return `<p>${formatNovelLineHtml(line)}</p>`;
+    })
+    .join('');
+  els.verticalContent.innerHTML = html;
+}
+
+// Comments UI
+function openCommentModal(lineNum, quote) {
+  if (!state.currentFile) {
+    showToast('先にファイルを開いてください', 'error');
+    return;
+  }
+  els.commentLineInput.value = String(lineNum);
+  els.commentQuotePreview.textContent = quote || `(${lineNum}行目)`;
+  els.commentBodyInput.value = '';
+  els.commentModal.classList.remove('hidden');
+  setTimeout(() => els.commentBodyInput.focus(), 50);
+}
+
+async function submitComment() {
+  const body = els.commentBodyInput.value.trim();
+  if (!body) {
+    showToast('コメント内容を入力してください', 'error');
+    return;
+  }
+  const line = parseInt(els.commentLineInput.value, 10) || 1;
+  const quote = els.commentQuotePreview.textContent.trim();
+
+  const newComment = {
+    id: generateCommentId(),
+    file: state.currentFile.path,
+    line,
+    quote,
+    body,
+    resolved: false,
+    createdAt: formatTimestamp(),
+  };
+
+  state.comments.push(newComment);
+  els.commentModal.classList.add('hidden');
+  renderComments();
+  renderFileTree();
+  if (state.mode === 'review') renderReviewView();
+
+  setStatus('コメントを保存中...');
+  try {
+    await persistComments(`Add comment on ${state.currentFile.path} L${line}`);
+    showToast('コメントを保存しました', 'success');
+    setStatus('コメント保存完了');
+  } catch (err) {
+    showToast(`コメント保存エラー: ${err.message}`, 'error');
+    setStatus('コメント保存失敗');
+  }
+}
+
+function renderComments() {
+  const onlyCurrent = els.filterCurrentFile.checked;
+  const showResolved = els.filterShowResolved.checked;
+
+  const openTotal = state.comments.filter((c) => !c.resolved).length;
+  els.commentCountBadge.textContent = String(openTotal);
+  els.commentCountBadge.classList.toggle('hidden', openTotal === 0);
+
+  const visible = state.comments.filter((c) => {
+    if (!showResolved && c.resolved) return false;
+    if (onlyCurrent && state.currentFile && c.file !== state.currentFile.path) return false;
+    return true;
+  });
+
+  els.commentsList.innerHTML = '';
+  if (visible.length === 0) {
+    els.commentsList.innerHTML = '<div class="empty-state">表示するコメントはありません</div>';
+    return;
+  }
+
+  for (const c of visible) {
+    const card = document.createElement('div');
+    card.className = `comment-card${c.resolved ? ' resolved' : ''}`;
+    card.innerHTML = `
+      <div class="comment-card-meta">
+        <span>${escapeHtml(c.file)} : L${c.line}</span>
+        <span>${escapeHtml(c.createdAt)}</span>
+      </div>
+      <div class="comment-card-quote" title="クリックして該当行へ移動">${escapeHtml(c.quote || '(引用なし)')}</div>
+      <div class="comment-card-body">${escapeHtml(c.body)}</div>
+      <div class="comment-card-actions">
+        <button class="small-btn btn-toggle-resolve">${c.resolved ? '未解決に戻す' : '解決済にする'}</button>
+        <button class="small-btn danger-outline btn-delete-comment">削除</button>
+      </div>
+    `;
+
+    card.querySelector('.comment-card-quote').addEventListener('click', async () => {
+      if (!state.currentFile || state.currentFile.path !== c.file) {
+        await openFile(c.file);
+      }
+      jumpToLine(c.line);
+      closeAllMobileDrawers();
+    });
+
+    card.querySelector('.btn-toggle-resolve').addEventListener('click', async () => {
+      c.resolved = !c.resolved;
+      renderComments();
+      renderFileTree();
+      if (state.mode === 'review') renderReviewView();
+      try {
+        await persistComments(`${c.resolved ? 'Resolve' : 'Reopen'} comment ${c.id}`);
+      } catch (err) {
+        showToast(`更新エラー: ${err.message}`, 'error');
+      }
+    });
+
+    card.querySelector('.btn-delete-comment').addEventListener('click', async () => {
+      if (!confirm('このコメントを削除しますか？')) return;
+      state.comments = state.comments.filter((item) => item.id !== c.id);
+      renderComments();
+      renderFileTree();
+      if (state.mode === 'review') renderReviewView();
+      try {
+        await persistComments(`Delete comment ${c.id}`);
+        showToast('コメントを削除しました');
+      } catch (err) {
+        showToast(`削除エラー: ${err.message}`, 'error');
+      }
+    });
+
+    els.commentsList.appendChild(card);
+  }
+}
+
+// Search & Replace
+function buildSearchRegex(query, useRegex) {
+  if (!query) return null;
+  try {
+    const pattern = useRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(pattern, 'g');
+  } catch {
+    return null;
+  }
+}
+
+function updateSearchMatches(jump = false) {
+  const query = els.searchInput.value;
+  const text = els.editorTextarea.value;
+  const regex = buildSearchRegex(query, els.searchRegex.checked);
+  state.searchMatches = [];
+  if (regex) {
+    let m;
+    while ((m = regex.exec(text)) !== null) {
+      if (m[0].length === 0) {
+        regex.lastIndex++;
+        continue;
+      }
+      state.searchMatches.push({ start: m.index, end: m.index + m[0].length });
+    }
+  }
+  els.searchCount.textContent = `${state.searchMatches.length}件`;
+  if (state.searchMatches.length === 0) {
+    state.searchIndex = -1;
+    return;
+  }
+  if (jump) {
+    state.searchIndex = 0;
+    focusSearchMatch(0);
+  }
+}
+
+function focusSearchMatch(index) {
+  if (state.searchMatches.length === 0) return;
+  const len = state.searchMatches.length;
+  state.searchIndex = ((index % len) + len) % len;
+  const hit = state.searchMatches[state.searchIndex];
+  if (state.mode !== 'edit' && state.mode !== 'split-file') {
+    setMode('edit');
+  }
+  els.editorTextarea.focus();
+  els.editorTextarea.setSelectionRange(hit.start, hit.end);
+  els.searchCount.textContent = `${state.searchIndex + 1}/${len}件`;
+}
+
+function replaceCurrentMatch() {
+  if (state.searchIndex < 0 || !state.searchMatches[state.searchIndex]) {
+    updateSearchMatches(true);
+    return;
+  }
+  const hit = state.searchMatches[state.searchIndex];
+  const rep = els.replaceInput.value;
+  const val = els.editorTextarea.value;
+  els.editorTextarea.value = val.slice(0, hit.start) + rep + val.slice(hit.end);
+  onEditorInput();
+  updateSearchMatches(false);
+  if (state.searchMatches.length > 0) {
+    focusSearchMatch(state.searchIndex);
+  }
+}
+
+function replaceAllMatches() {
+  const regex = buildSearchRegex(els.searchInput.value, els.searchRegex.checked);
+  if (!regex) return;
+  const rep = els.replaceInput.value;
+  const count = state.searchMatches.length;
+  if (count === 0) return;
+  els.editorTextarea.value = els.editorTextarea.value.replace(regex, rep);
+  onEditorInput();
+  updateSearchMatches(false);
+  showToast(`${count}件を置換しました`, 'success');
+}
+
+// Editor Stats & Input
+function updateStats() {
+  const text = els.editorTextarea.value || '';
+  const charsNoNewline = text.replace(/\r?\n/g, '').length;
+  const lines = text ? text.split('\n').length : 0;
+  els.statChars.textContent = `${charsNoNewline.toLocaleString()} 文字`;
+  els.statLines.textContent = `${lines.toLocaleString()} 行`;
+
+  const selLen = Math.abs(els.editorTextarea.selectionEnd - els.editorTextarea.selectionStart);
+  if (selLen > 0) {
+    els.statSelection.textContent = `| 選択: ${selLen} 文字`;
+    els.statSelection.classList.remove('hidden');
+  } else {
+    els.statSelection.classList.add('hidden');
+  }
+}
+
+function onEditorInput() {
+  if (!state.currentFile) return;
+  state.currentFile.content = els.editorTextarea.value;
+  updateSaveIndicator();
+  updateStats();
+  if (state.mode === 'vertical') {
+    renderVerticalView();
+  }
+}
+
+// Event Bindings
+function bindEvents() {
+  // Mode tabs
+  document.querySelectorAll('.mode-tab, .mobile-tab').forEach((btn) => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+
+  // Sidebar toggle
+  $('btn-toggle-sidebar').addEventListener('click', () => {
+    els.sidebar.classList.toggle('collapsed');
+    updateBackdrop();
+  });
+
+  els.drawerBackdrop.addEventListener('click', closeAllMobileDrawers);
+  els.repoBadge.addEventListener('click', openSettingsModal);
+  els.repoBadge.style.cursor = 'pointer';
+
+  // File filter & refresh
+  els.fileFilter.addEventListener('input', renderFileTree);
+  $('btn-refresh-tree').addEventListener('click', connectAndLoad);
+
+  // Editor events
+  els.editorTextarea.addEventListener('input', onEditorInput);
+  els.editorTextarea.addEventListener('select', updateStats);
+  els.editorTextarea.addEventListener('keyup', updateStats);
+  els.editorTextarea.addEventListener('mouseup', updateStats);
+
+  // Secondary file
+  els.secondaryFileSelect.addEventListener('change', (e) => {
+    openSecondaryFile(e.target.value);
+  });
+
+  els.secondaryTextarea.addEventListener('input', () => {
+    if (!state.secondaryFile) return;
+    state.secondaryFile.content = els.secondaryTextarea.value;
+    const dirty = state.secondaryFile.content !== state.secondaryFile.savedContent;
+    els.btnSaveSecondary.classList.toggle('hidden', !dirty);
+  });
+
+  els.btnSaveSecondary.addEventListener('click', saveSecondaryFile);
+
+  $('btn-swap-panes').addEventListener('click', async () => {
+    if (!state.currentFile || !state.secondaryFile) return;
+    if (hasUnsavedChanges() && !confirm('左の未保存変更を破棄して入れ替えますか？')) return;
+    const oldLeft = state.currentFile.path;
+    const oldRight = state.secondaryFile.path;
+    await openFile(oldRight);
+    els.secondaryFileSelect.value = oldLeft;
+    await openSecondaryFile(oldLeft);
+  });
+
+  // Diff controls
+  els.diffBaseSelect.addEventListener('change', (e) => selectDiffBase(e.target.value));
+  els.btnDiffLayout.addEventListener('click', () => {
+    state.diffLayout = state.diffLayout === 'side-by-side' ? 'unified' : 'side-by-side';
+    renderDiffView();
+  });
+  els.btnRestoreBase.addEventListener('click', () => {
+    if (!state.currentFile || state.diffBaseKey === 'saved') return;
+    if (!confirm('選択中の過去バージョンの内容をエディタに復元しますか？（まだ自動保存はされません）')) return;
+    els.editorTextarea.value = state.diffBaseContent;
+    onEditorInput();
+    setMode('edit');
+    showToast('過去バージョンを復元しました。「保存」を押すと確定します', 'success');
+  });
+
+  // Vertical controls
+  els.verticalSplitToggle.addEventListener('change', () => setMode('vertical'));
+  $('btn-font-inc').addEventListener('click', () => {
+    state.fontSize = Math.min(26, state.fontSize + 2);
+    document.documentElement.style.setProperty('--editor-font-size', `${state.fontSize}px`);
+  });
+  $('btn-font-dec').addEventListener('click', () => {
+    state.fontSize = Math.max(12, state.fontSize - 2);
+    document.documentElement.style.setProperty('--editor-font-size', `${state.fontSize}px`);
+  });
+
+  // Comment button (auto-quotes selection or cursor line)
+  $('btn-add-comment-selection').addEventListener('click', () => {
+    if (!state.currentFile) return;
+    const start = els.editorTextarea.selectionStart;
+    const end = els.editorTextarea.selectionEnd;
+    const lineNum = getCursorLine(els.editorTextarea);
+    const selectedText = start !== end ? els.editorTextarea.value.slice(start, end).trim() : '';
+    const quote = selectedText || getLineText(els.editorTextarea.value, lineNum).trim();
+    openCommentModal(lineNum, quote);
+  });
+
+  // Comment modal
+  $('btn-comment-modal-close').addEventListener('click', () => els.commentModal.classList.add('hidden'));
+  $('btn-comment-cancel').addEventListener('click', () => els.commentModal.classList.add('hidden'));
+  $('btn-comment-submit').addEventListener('click', submitComment);
+
+  // Right drawers
+  $('btn-comments').addEventListener('click', () => {
+    els.historyPanel.classList.add('hidden');
+    els.commentsPanel.classList.toggle('hidden');
+    updateBackdrop();
+  });
+  $('btn-close-comments').addEventListener('click', () => {
+    els.commentsPanel.classList.add('hidden');
+    updateBackdrop();
+  });
+  els.filterCurrentFile.addEventListener('change', renderComments);
+  els.filterShowResolved.addEventListener('change', renderComments);
+
+  $('btn-copy-ai-prompt').addEventListener('click', async () => {
+    const fileFilter = els.filterCurrentFile.checked && state.currentFile ? state.currentFile.path : null;
+    const prompt = buildAiPrompt(state.comments, fileFilter);
+    if (!prompt) {
+      showToast('未解決のコメントがありません', 'error');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(prompt);
+      showToast('AIへの修正指示プロンプトをコピーしました', 'success');
+    } catch {
+      showToast('クリップボードへのコピーに失敗しました', 'error');
+    }
+  });
+
+  $('btn-history').addEventListener('click', () => {
+    els.commentsPanel.classList.add('hidden');
+    els.historyPanel.classList.toggle('hidden');
+    updateBackdrop();
+  });
+  $('btn-close-history').addEventListener('click', () => {
+    els.historyPanel.classList.add('hidden');
+    updateBackdrop();
+  });
+  $('btn-refresh-history').addEventListener('click', loadCommitsForCurrentFile);
+
+  // Save / Commit modal
+  els.btnSave.addEventListener('click', () => {
+    if (!hasUnsavedChanges()) return;
+    els.commitMessageInput.value = '';
+    els.commitModal.classList.remove('hidden');
+    setTimeout(() => els.commitMessageInput.focus(), 50);
+  });
+  $('btn-commit-modal-close').addEventListener('click', () => els.commitModal.classList.add('hidden'));
+  $('btn-commit-cancel').addEventListener('click', () => els.commitModal.classList.add('hidden'));
+  $('btn-commit-confirm').addEventListener('click', async () => {
+    const msg = els.commitMessageInput.value.trim();
+    els.commitModal.classList.add('hidden');
+    await saveCurrentFile(msg);
+  });
+
+  // New File modal
+  $('btn-new-file').addEventListener('click', () => {
+    els.newfilePathInput.value = '';
+    els.newfileModal.classList.remove('hidden');
+    setTimeout(() => els.newfilePathInput.focus(), 50);
+  });
+  $('btn-newfile-modal-close').addEventListener('click', () => els.newfileModal.classList.add('hidden'));
+  $('btn-newfile-cancel').addEventListener('click', () => els.newfileModal.classList.add('hidden'));
+  $('btn-newfile-confirm').addEventListener('click', async () => {
+    const path = els.newfilePathInput.value.trim().replace(/^\/+/, '');
+    if (!path) return;
+    els.newfileModal.classList.add('hidden');
+    try {
+      if (state.isDemo) {
+        DEMO_FILES[path] = `# ${path}\n\n`;
+      } else {
+        await state.client.saveFile(path, `# ${path}\n\n`, `Create ${path}`);
+      }
+      state.files.push({ path, sha: 'new' });
+      state.files.sort((a, b) => a.path.localeCompare(b.path, 'ja'));
+      renderFileTree();
+      renderSecondaryFileOptions();
+      await openFile(path);
+      showToast(`${path} を作成しました`, 'success');
+    } catch (err) {
+      showToast(`作成エラー: ${err.message}`, 'error');
+    }
+  });
+
+  // Search bar
+  $('btn-search').addEventListener('click', () => {
+    els.searchBar.classList.toggle('hidden');
+    if (!els.searchBar.classList.contains('hidden')) {
+      els.searchInput.focus();
+      updateSearchMatches(false);
+    }
+  });
+  $('btn-search-close').addEventListener('click', () => els.searchBar.classList.add('hidden'));
+  els.searchInput.addEventListener('input', () => updateSearchMatches(true));
+  els.searchRegex.addEventListener('change', () => updateSearchMatches(true));
+  $('btn-search-next').addEventListener('click', () => focusSearchMatch(state.searchIndex + 1));
+  $('btn-search-prev').addEventListener('click', () => focusSearchMatch(state.searchIndex - 1));
+  $('btn-replace-one').addEventListener('click', replaceCurrentMatch);
+  $('btn-replace-all').addEventListener('click', replaceAllMatches);
+
+  // Settings & Theme
+  $('btn-theme').addEventListener('click', toggleTheme);
+  $('btn-settings').addEventListener('click', openSettingsModal);
+  $('btn-settings-modal-close').addEventListener('click', () => els.settingsModal.classList.add('hidden'));
+  $('btn-settings-cancel').addEventListener('click', () => els.settingsModal.classList.add('hidden'));
+
+  $('btn-use-demo').addEventListener('click', async () => {
+    state.isDemo = true;
+    state.client = null;
+    els.settingsModal.classList.add('hidden');
+    await connectAndLoad();
+  });
+
+  $('btn-settings-save').addEventListener('click', async () => {
+    const owner = els.cfgOwner.value.trim();
+    const repo = els.cfgRepo.value.trim();
+    const branch = els.cfgBranch.value.trim() || 'main';
+    const commentFile = els.cfgCommentFile.value.trim() || 'REVIEW_COMMENTS.md';
+    const token = els.cfgToken.value.trim();
+
+    if (!owner || !repo || !token) {
+      showToast('ユーザー名・リポジトリ名・トークンを入力してください', 'error');
+      return;
+    }
+
+    state.config = { owner, repo, branch, commentFile, token };
+    localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(state.config));
+    state.isDemo = false;
+    state.client = new GitHubClient(state.config);
+    els.settingsModal.classList.add('hidden');
+    await connectAndLoad();
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (hasUnsavedChanges()) {
+        els.btnSave.click();
+      }
+    } else if (mod && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      els.searchBar.classList.remove('hidden');
+      els.searchInput.focus();
+      els.searchInput.select();
+    } else if (e.key === 'Escape') {
+      els.commentModal.classList.add('hidden');
+      els.commitModal.classList.add('hidden');
+      els.newfileModal.classList.add('hidden');
+      els.settingsModal.classList.add('hidden');
+      els.searchBar.classList.add('hidden');
+    }
+  });
+
+  // Warn before closing with unsaved changes
+  window.addEventListener('beforeunload', (e) => {
+    if (hasUnsavedChanges()) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+}
+
+// Init
+async function init() {
+  initTheme();
+  if (isMobile()) {
+    els.sidebar.classList.add('collapsed');
+  }
+  bindEvents();
+  const configured = loadConfig();
+  await connectAndLoad();
+  if (!configured) {
+    // Let user try demo immediately without blocking modal
+    showToast('デモモードで起動中。右上の⚙からGitHubリポジトリに接続できます');
+  }
+}
+
+init();
