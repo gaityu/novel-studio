@@ -1335,13 +1335,20 @@ function renderDiffView() {
   }
 }
 
-// Vertical Novel Preview (with Japanese ruby support)
+// Vertical Novel Preview (Japanese Bunko / Kindle style with ruby & tatechuyoko)
 function formatNovelLineHtml(rawLine) {
   let html = escapeHtml(rawLine);
   // Explicit ruby: ｜漢字《かんじ》 or |漢字《かんじ》
   html = html.replace(/[｜|]([^《\n]+)《([^》\n]+)》/g, '<ruby>$1<rt>$2</rt></ruby>');
   // Implicit kanji ruby: 漢字《かんじ》
   html = html.replace(/([一-龥々ヶ]+)《([^》\n]+)》/g, '<ruby>$1<rt>$2</rt></ruby>');
+  // Bold markdown
+  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  // Tatechuyoko for !?, !!, ?? and 2-digit numbers (outside HTML tags)
+  html = html.replace(/(<[^>]+>)|([!?！？]{2}|(?<![0-9A-Za-z])[0-9]{2}(?![0-9A-Za-z]))/g, (m, tag, tcy) => {
+    if (tag) return tag;
+    return `<span class="tcy">${tcy}</span>`;
+  });
   return html || '&nbsp;';
 }
 

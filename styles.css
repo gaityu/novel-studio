@@ -1076,7 +1076,7 @@ html, body {
   user-select: none;
 }
 
-/* Vertical Preview Pane */
+/* Vertical Preview Pane (Japanese Bunko / Kindle style) */
 .pane-vertical {
   display: block;
   background: var(--bg);
@@ -1085,26 +1085,52 @@ html, body {
   text-orientation: mixed;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 24px 20px;
+  padding: 28px 24px;
 }
 
 .vertical-content {
   font-family: var(--font-novel);
   font-size: calc(var(--editor-font-size) + 1px);
-  line-height: 2.0;
-  letter-spacing: 0.06em;
+  line-height: 1.7;
+  letter-spacing: 0.02em;
+  line-break: strict;
+  word-break: normal;
+  hanging-punctuation: allow-end;
+  font-feature-settings: "vpal" 0;
   height: 100%;
-  padding: 12px 24px;
+  padding: 8px 20px;
 }
 
 .vertical-content p {
-  margin: 0 0 0 0.5em;
+  margin: 0;
+  padding: 0;
   text-indent: 0;
 }
 
-.vertical-content h1, .vertical-content h2, .vertical-content h3 {
-  margin: 0 1em 0 1.4em;
+.vertical-content .tcy {
+  text-combine-upright: all;
+  -webkit-text-combine: horizontal;
+}
+
+.vertical-content h1,
+.vertical-content h2,
+.vertical-content h3 {
+  margin: 0 1em 0 1.5em;
+  padding-top: 2em;
   font-weight: 700;
+  line-height: 1.5;
+}
+
+.vertical-content h1 {
+  font-size: 1.35em;
+}
+
+.vertical-content h2 {
+  font-size: 1.18em;
+}
+
+.vertical-content h3 {
+  font-size: 1.05em;
 }
 
 /* Right Drawers (Comments / History) */
