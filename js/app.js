@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js';
-import { buildDiff, escapeHtml } from './diff.js';
+import { GitHubClient } from './github.js?v=20261215b';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215b';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js';
+} from './comments.js?v=20261215b';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -879,38 +879,40 @@ function setView(view) {
   document.querySelectorAll('.seg-btn[data-view]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === view);
   });
-  els.btnVerticalToggle.classList.toggle('active', state.isVertical);
+  els.btnVerticalToggle?.classList.toggle('active', state.isVertical);
 
-  els.splitFileControls.classList.add('hidden');
-  els.diffControls.classList.add('hidden');
+  els.splitFileControls?.classList.add('hidden');
+  els.diffControls?.classList.add('hidden');
 
-  els.paneEditor.classList.add('hidden');
-  els.paneReview.classList.add('hidden');
-  els.paneSecondary.classList.add('hidden');
-  els.paneDiff.classList.add('hidden');
-  els.paneVertical.classList.add('hidden');
+  els.paneEditor?.classList.add('hidden');
+  els.paneReview?.classList.add('hidden');
+  els.paneSecondary?.classList.add('hidden');
+  els.paneDiff?.classList.add('hidden');
+  els.paneVertical?.classList.add('hidden');
 
-  els.panesContainer.className = `panes-container view-${view}`;
+  if (els.panesContainer) {
+    els.panesContainer.className = `panes-container view-${view}`;
+  }
 
   if (view === 'both' || view === 'editor') {
-    els.paneEditor.classList.remove('hidden');
+    els.paneEditor?.classList.remove('hidden');
   }
   if (view === 'both' || view === 'preview') {
     if (state.isVertical) {
-      els.paneVertical.classList.remove('hidden');
+      els.paneVertical?.classList.remove('hidden');
     } else {
-      els.paneReview.classList.remove('hidden');
+      els.paneReview?.classList.remove('hidden');
     }
   } else if (view === 'split-file') {
-    els.splitFileControls.classList.remove('hidden');
-    els.paneEditor.classList.remove('hidden');
-    els.paneSecondary.classList.remove('hidden');
-    if (!state.secondaryFile && els.secondaryFileSelect.value) {
+    els.splitFileControls?.classList.remove('hidden');
+    els.paneEditor?.classList.remove('hidden');
+    els.paneSecondary?.classList.remove('hidden');
+    if (!state.secondaryFile && els.secondaryFileSelect?.value) {
       openSecondaryFile(els.secondaryFileSelect.value);
     }
   } else if (view === 'diff') {
-    els.diffControls.classList.remove('hidden');
-    els.paneDiff.classList.remove('hidden');
+    els.diffControls?.classList.remove('hidden');
+    els.paneDiff?.classList.remove('hidden');
   }
 
   renderActiveModeView();
