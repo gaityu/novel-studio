@@ -109,6 +109,8 @@ const state = {
 const $ = (id) => document.getElementById(id);
 
 const els = {
+  appShell: $('app'),
+  btnExitZen: $('btn-exit-zen'),
   repoBadge: $('repo-badge'),
   sidebar: $('sidebar'),
   drawerBackdrop: $('drawer-backdrop'),
@@ -1676,7 +1678,18 @@ function bindEvents() {
   $('btn-replace-one').addEventListener('click', replaceCurrentMatch);
   $('btn-replace-all').addEventListener('click', replaceAllMatches);
 
-  // Settings & Theme
+  // Settings, Zen & Theme
+  const setZenMode = (enabled) => {
+    els.appShell.classList.toggle('zen-mode', enabled);
+    els.btnExitZen.classList.toggle('hidden', !enabled);
+    if (enabled) {
+      els.commentsPanel.classList.add('hidden');
+      els.historyPanel.classList.add('hidden');
+      els.drawerBackdrop.classList.add('hidden');
+    }
+  };
+  $('btn-zen').addEventListener('click', () => setZenMode(true));
+  els.btnExitZen.addEventListener('click', () => setZenMode(false));
   $('btn-theme').addEventListener('click', toggleTheme);
   $('btn-settings').addEventListener('click', openSettingsModal);
   $('btn-settings-modal-close').addEventListener('click', () => els.settingsModal.classList.add('hidden'));
@@ -1723,6 +1736,10 @@ function bindEvents() {
       els.searchInput.focus();
       els.searchInput.select();
     } else if (e.key === 'Escape') {
+      if (els.appShell.classList.contains('zen-mode')) {
+        els.appShell.classList.remove('zen-mode');
+        els.btnExitZen.classList.add('hidden');
+      }
       els.commentModal.classList.add('hidden');
       els.commitModal.classList.add('hidden');
       els.newfileModal.classList.add('hidden');
