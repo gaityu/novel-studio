@@ -613,15 +613,6 @@ html, body {
   background: var(--bg);
 }
 
-.review-hint {
-  background: var(--bg-elev);
-  border-bottom: 1px solid var(--border);
-  padding: 8px 16px;
-  font-size: 12px;
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
 .review-paragraphs {
   max-width: 780px;
   width: 100%;
