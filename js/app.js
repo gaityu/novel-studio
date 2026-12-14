@@ -306,8 +306,8 @@ function loadConfig() {
 }
 
 function openSettingsModal() {
-  els.cfgOwner.value = state.config.owner || '';
-  els.cfgRepo.value = state.config.repo || '';
+  els.cfgOwner.value = state.config.owner || 'gaityu';
+  els.cfgRepo.value = state.config.repo || 'novel';
   els.cfgBranch.value = state.config.branch || 'main';
   els.cfgCommentFile.value = state.config.commentFile || 'REVIEW_COMMENTS.md';
   els.cfgToken.value = state.config.token || '';
