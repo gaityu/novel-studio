@@ -1542,6 +1542,31 @@ html, body {
     flex-shrink: 0;
   }
 
+  .editor-subheader {
+    min-height: 32px;
+    padding: 3px 8px;
+    gap: 6px;
+  }
+
+  .current-file-info {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .file-path {
+    font-size: 12px;
+  }
+
+  .subheader-controls {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .accent-btn-sm {
+    padding: 3px 7px;
+    font-size: 11px;
+  }
+
   .view-switcher {
     position: fixed;
     left: 0;
