@@ -609,6 +609,17 @@ html, body {
   color: #fff;
 }
 
+.seg-group-sm .seg-btn {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+#secondary-preview {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .toggle-btn {
   background: var(--bg);
   color: var(--text-muted);

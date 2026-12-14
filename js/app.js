@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261215d';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215d';
+import { GitHubClient } from './github.js?v=20261215e';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215e';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215d';
+} from './comments.js?v=20261215e';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -79,8 +79,10 @@ const DEMO_HISTORY = {
 
 // App State
 const state = {
-  view: window.innerWidth <= 820 ? 'preview' : 'both', // both | editor | preview | split-file | diff
-  lastBaseView: window.innerWidth <= 820 ? 'preview' : 'both',
+  view: window.innerWidth <= 820 ? 'preview' : 'both', // base view: both | editor | preview
+  splitEnabled: false,
+  diffEnabled: false,
+  secondaryMode: 'preview', // preview | editor
   isVertical: false,
   isDemo: true,
   config: {
@@ -136,9 +138,10 @@ const els = {
   editorTextarea: $('editor-textarea'),
   reviewParagraphs: $('review-paragraphs'),
   secondaryTextarea: $('secondary-textarea'),
+  secondaryPreview: $('secondary-preview'),
+  secondaryPreviewContent: $('secondary-preview-content'),
   secondaryFileLabel: $('secondary-file-label'),
   secondaryFileSelect: $('secondary-file-select'),
-  btnSaveSecondary: $('btn-save-secondary'),
 
   splitFileControls: $('split-file-controls'),
   diffControls: $('diff-controls'),
@@ -703,7 +706,7 @@ async function openSecondaryFile(path) {
     state.secondaryFile = null;
     els.secondaryFileLabel.textContent = '参照ファイル';
     els.secondaryTextarea.value = '';
-    els.btnSaveSecondary.classList.add('hidden');
+    if (els.secondaryPreviewContent) els.secondaryPreviewContent.innerHTML = '';
     return;
   }
   try {
@@ -720,7 +723,7 @@ async function openSecondaryFile(path) {
     state.secondaryFile = { path, sha, savedContent, content };
     els.secondaryFileLabel.textContent = path;
     els.secondaryTextarea.value = content;
-    els.btnSaveSecondary.classList.add('hidden');
+    renderSecondaryPane();
   } catch (err) {
     showToast(`比較ファイル読み込み失敗: ${err.message}`, 'error');
   }
@@ -871,26 +874,36 @@ async function selectDiffBase(key) {
   renderDiffView();
 }
 
-// Unified View Switching
+// Unified View Switching (splitEnabled & diffEnabled are independent of base editor/preview)
 function isPreviewVisible() {
+  if (state.diffEnabled) return false;
+  if (state.splitEnabled) return state.view === 'preview';
   return state.view === 'both' || state.view === 'preview';
 }
 
-function setView(view) {
-  state.view = view;
-  if (view === 'both' || view === 'editor' || view === 'preview') {
-    state.lastBaseView = view;
+function renderSecondaryPane() {
+  const isPrev = state.secondaryMode === 'preview';
+  document.querySelectorAll('.seg-btn[data-sec-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.secMode === state.secondaryMode);
+  });
+  els.secondaryTextarea?.classList.toggle('hidden', isPrev);
+  els.secondaryPreview?.classList.toggle('hidden', !isPrev);
+  if (isPrev && els.secondaryPreviewContent) {
+    renderMarkdownReadOnly(els.secondaryPreviewContent, state.secondaryFile?.content || '');
   }
+}
 
+function updateLayout() {
+  const activeBase = state.diffEnabled ? '' : state.view;
   document.querySelectorAll('.seg-btn[data-view]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === view);
+    btn.classList.toggle('active', btn.dataset.view === activeBase);
   });
   els.btnVerticalToggle?.classList.toggle('active', state.isVertical && isPreviewVisible());
-  els.btnSplitToggle?.classList.toggle('active', view === 'split-file');
-  els.btnDiffToggle?.classList.toggle('active', view === 'diff');
+  els.btnSplitToggle?.classList.toggle('active', state.splitEnabled);
+  els.btnDiffToggle?.classList.toggle('active', state.diffEnabled);
 
-  els.splitFileControls?.classList.add('hidden');
-  els.diffControls?.classList.add('hidden');
+  els.splitFileControls?.classList.toggle('hidden', !state.splitEnabled);
+  els.diffControls?.classList.toggle('hidden', !state.diffEnabled);
 
   els.paneEditor?.classList.add('hidden');
   els.paneReview?.classList.add('hidden');
@@ -899,31 +912,60 @@ function setView(view) {
   els.paneVertical?.classList.add('hidden');
 
   if (els.panesContainer) {
-    els.panesContainer.className = `panes-container view-${view}`;
+    const layoutClass = state.diffEnabled
+      ? 'view-diff'
+      : state.splitEnabled
+        ? 'view-split-file'
+        : `view-${state.view}`;
+    els.panesContainer.className = `panes-container ${layoutClass}`;
   }
 
-  if (view === 'both' || view === 'editor') {
-    els.paneEditor?.classList.remove('hidden');
-  }
-  if (view === 'both' || view === 'preview') {
-    if (state.isVertical) {
-      els.paneVertical?.classList.remove('hidden');
+  if (state.diffEnabled) {
+    els.paneDiff?.classList.remove('hidden');
+  } else if (state.splitEnabled) {
+    // Left pane: primary file in editor or preview (supports vertical too)
+    if (state.view === 'preview') {
+      if (state.isVertical) els.paneVertical?.classList.remove('hidden');
+      else els.paneReview?.classList.remove('hidden');
     } else {
-      els.paneReview?.classList.remove('hidden');
+      els.paneEditor?.classList.remove('hidden');
     }
-  } else if (view === 'split-file') {
-    els.splitFileControls?.classList.remove('hidden');
-    els.paneEditor?.classList.remove('hidden');
+    // Right pane: secondary file in its own editor or preview mode
     els.paneSecondary?.classList.remove('hidden');
     if (!state.secondaryFile && els.secondaryFileSelect?.value) {
       openSecondaryFile(els.secondaryFileSelect.value);
+    } else {
+      renderSecondaryPane();
     }
-  } else if (view === 'diff') {
-    els.diffControls?.classList.remove('hidden');
-    els.paneDiff?.classList.remove('hidden');
+  } else {
+    if (state.view === 'both' || state.view === 'editor') {
+      els.paneEditor?.classList.remove('hidden');
+    }
+    if (state.view === 'both' || state.view === 'preview') {
+      if (state.isVertical) els.paneVertical?.classList.remove('hidden');
+      else els.paneReview?.classList.remove('hidden');
+    }
   }
 
   renderActiveModeView();
+}
+
+function setView(view) {
+  if (view === 'diff') {
+    state.diffEnabled = true;
+    state.splitEnabled = false;
+  } else if (view === 'split-file') {
+    state.splitEnabled = true;
+    state.diffEnabled = false;
+    if (state.view === 'both') state.view = 'editor';
+  } else {
+    state.diffEnabled = false;
+    if (view === 'both') {
+      state.splitEnabled = false;
+    }
+    state.view = view;
+  }
+  updateLayout();
 }
 
 function renderActiveModeView() {
@@ -933,7 +975,7 @@ function renderActiveModeView() {
     } else {
       renderReviewView();
     }
-  } else if (state.view === 'diff') {
+  } else if (state.diffEnabled) {
     renderDiffView();
   }
 }
@@ -981,6 +1023,96 @@ function splitTableCells(line) {
     .slice(1, -1)
     .split('|')
     .map((cell) => cell.trim());
+}
+
+function renderMarkdownReadOnly(container, content) {
+  if (!content) {
+    container.innerHTML = '<div class="empty-state">比較するファイルを選択してください</div>';
+    return;
+  }
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const frag = document.createDocumentFragment();
+  let inCodeFence = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i];
+    if (/^\s*```/.test(text)) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (!inCodeFence && isMarkdownTableRow(text) && i + 1 < lines.length && isMarkdownTableSep(lines[i + 1])) {
+      const tableWrap = document.createElement('div');
+      tableWrap.className = 'review-md-table-wrap';
+      const table = document.createElement('table');
+      table.className = 'review-md-table';
+      const thead = document.createElement('thead');
+      const hTr = document.createElement('tr');
+      splitTableCells(text).forEach((cell) => {
+        const th = document.createElement('th');
+        th.innerHTML = renderInlineMarkdown(cell);
+        hTr.appendChild(th);
+      });
+      thead.appendChild(hTr);
+      table.appendChild(thead);
+      i += 2;
+      const tbody = document.createElement('tbody');
+      while (i < lines.length && isMarkdownTableRow(lines[i])) {
+        const tr = document.createElement('tr');
+        splitTableCells(lines[i]).forEach((cell) => {
+          const td = document.createElement('td');
+          td.innerHTML = renderInlineMarkdown(cell);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+        i++;
+      }
+      i--;
+      table.appendChild(tbody);
+      tableWrap.appendChild(table);
+      frag.appendChild(tableWrap);
+      continue;
+    }
+    const div = document.createElement('div');
+    div.className = 'review-line';
+    div.style.cursor = 'default';
+    div.style.paddingLeft = '10px';
+    div.style.paddingRight = '10px';
+    if (inCodeFence) {
+      div.classList.add('review-md-codeblock');
+      div.textContent = text || ' ';
+    } else if (/^\s*$/.test(text)) {
+      div.classList.add('review-md-empty');
+    } else if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(text)) {
+      const hr = document.createElement('hr');
+      hr.className = 'review-md-hr';
+      div.appendChild(hr);
+    } else if (/^(#{1,4})\s+(.+)$/.test(text)) {
+      const m = text.match(/^(#{1,4})\s+(.+)$/);
+      div.classList.add(`review-md-h${m[1].length}`);
+      div.innerHTML = renderInlineMarkdown(m[2]);
+    } else if (/^\s*>\s?(.*)$/.test(text)) {
+      const m = text.match(/^\s*>\s?(.*)$/);
+      div.classList.add('review-md-quote');
+      div.innerHTML = renderInlineMarkdown(m[1] || ' ');
+    } else if (/^(\s*)([-*+]|\d+\.)\s+(.+)$/.test(text)) {
+      const m = text.match(/^(\s*)([-*+]|\d+\.)\s+(.+)$/);
+      const indentPx = Math.min(4, Math.floor(m[1].length / 2)) * 18;
+      div.classList.add('review-md-list');
+      if (indentPx > 0) div.style.paddingLeft = `${10 + indentPx}px`;
+      const bullet = document.createElement('span');
+      bullet.className = 'review-md-bullet';
+      bullet.textContent = /^\d+\.$/.test(m[2]) ? m[2] : '•';
+      const contentSpan = document.createElement('span');
+      contentSpan.innerHTML = renderInlineMarkdown(m[3]);
+      div.appendChild(bullet);
+      div.appendChild(contentSpan);
+    } else {
+      div.innerHTML = renderInlineMarkdown(text);
+    }
+    frag.appendChild(div);
+  }
+  container.innerHTML = '';
+  container.appendChild(frag);
 }
 
 // Review View (Markdown-rendered, tap any line/block to comment)
@@ -1766,21 +1898,44 @@ function bindEvents() {
     showToast('過去バージョンを復元しました。「GitHub反映」を押すと確定します', 'success');
   });
 
+  // Secondary pane editor/preview toggle
+  document.querySelectorAll('.seg-btn[data-sec-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.secondaryMode = btn.dataset.secMode;
+      renderSecondaryPane();
+    });
+  });
+
   // View option toggles (same granularity: 縦書き / 2ファイル / 差分)
   els.btnVerticalToggle?.addEventListener('click', () => {
     if (!isPreviewVisible()) {
       state.isVertical = true;
-      setView(isMobile() ? 'preview' : 'both');
+      state.diffEnabled = false;
+      if (state.splitEnabled) {
+        state.view = 'preview';
+      } else {
+        state.view = isMobile() ? 'preview' : 'both';
+      }
+      updateLayout();
     } else {
       state.isVertical = !state.isVertical;
-      setView(state.view);
+      updateLayout();
     }
   });
   els.btnSplitToggle?.addEventListener('click', () => {
-    setView(state.view === 'split-file' ? state.lastBaseView : 'split-file');
+    state.splitEnabled = !state.splitEnabled;
+    if (state.splitEnabled) {
+      state.diffEnabled = false;
+      if (state.view === 'both') state.view = 'editor';
+    }
+    updateLayout();
   });
   els.btnDiffToggle?.addEventListener('click', () => {
-    setView(state.view === 'diff' ? state.lastBaseView : 'diff');
+    state.diffEnabled = !state.diffEnabled;
+    if (state.diffEnabled) {
+      state.splitEnabled = false;
+    }
+    updateLayout();
   });
   els.paneVertical.addEventListener(
     'wheel',

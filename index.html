@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>Novel Studio — GitHub 小説エディタ</title>
-  <link rel="stylesheet" href="styles.css?v=20261215d" />
+  <link rel="stylesheet" href="styles.css?v=20261215e" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -154,10 +154,16 @@
             <div class="secondary-header">
               <span id="secondary-file-label">参照ファイル</span>
               <div class="panel-actions">
-                <button id="btn-save-secondary" class="small-btn hidden">右を保存</button>
+                <div class="seg-group seg-group-sm" role="group" aria-label="比較ファイル表示切替">
+                  <button class="seg-btn" data-sec-mode="editor">編集</button>
+                  <button class="seg-btn active" data-sec-mode="preview">閲覧</button>
+                </div>
               </div>
             </div>
-            <textarea id="secondary-textarea" class="editor-textarea" spellcheck="false" placeholder="比較したいファイルを選択してください..."></textarea>
+            <textarea id="secondary-textarea" class="editor-textarea hidden" spellcheck="false" placeholder="比較したいファイルを選択してください..."></textarea>
+            <div id="secondary-preview" class="pane-review">
+              <div id="secondary-preview-content" class="review-paragraphs"></div>
+            </div>
           </section>
 
           <!-- Diff Pane -->
@@ -331,6 +337,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="js/app.js?v=20261215d"></script>
+  <script type="module" src="js/app.js?v=20261215e"></script>
 </body>
 </html>
