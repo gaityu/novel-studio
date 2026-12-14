@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261215g';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215g';
+import { GitHubClient } from './github.js?v=20261215h';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215h';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215g';
+} from './comments.js?v=20261215h';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -1592,7 +1592,7 @@ function setCommentModalTab(tab) {
   }, 40);
 }
 
-function openCommentModal(lineNum, quote, defaultTab = 'comment') {
+function openCommentModal(lineNum, quote, defaultTab = 'editline') {
   if (!state.currentFile) {
     showToast('先にファイルを開いてください', 'error');
     return;
@@ -2002,7 +2002,7 @@ function bindEvents() {
     const lineNum = getCursorLine(els.editorTextarea);
     const selectedText = start !== end ? els.editorTextarea.value.slice(start, end).trim() : '';
     const quote = selectedText || getLineText(els.editorTextarea.value, lineNum).trim();
-    openCommentModal(lineNum, quote);
+    openCommentModal(lineNum, quote, 'comment');
   });
 
   // Comment / Line Edit modal
