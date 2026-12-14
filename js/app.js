@@ -78,8 +78,9 @@ const DEMO_HISTORY = {
 
 // App State
 const state = {
-  mode: 'edit', // edit | split-file | diff | vertical
+  mode: 'edit', // edit | split-file | diff
   editSubMode: window.innerWidth <= 820 ? 'preview' : 'both', // both | editor | preview
+  isVertical: false,
   isDemo: true,
   config: {
     owner: '',
@@ -141,8 +142,7 @@ const els = {
   diffSummary: $('diff-summary'),
   diffView: $('diff-view'),
 
-  verticalControls: $('vertical-controls'),
-  verticalSplitToggle: $('vertical-split-toggle'),
+  btnVerticalToggle: $('btn-vertical-toggle'),
   verticalContent: $('vertical-content'),
 
   commentsPanel: $('comments-panel'),
@@ -811,7 +811,6 @@ function setMode(mode) {
   els.editViewControls.classList.add('hidden');
   els.splitFileControls.classList.add('hidden');
   els.diffControls.classList.add('hidden');
-  els.verticalControls.classList.add('hidden');
 
   els.paneEditor.classList.add('hidden');
   els.paneReview.classList.add('hidden');
@@ -826,11 +825,16 @@ function setMode(mode) {
     document.querySelectorAll('.seg-btn[data-submode]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.submode === state.editSubMode);
     });
+    els.btnVerticalToggle.classList.toggle('active', state.isVertical);
     if (state.editSubMode === 'both' || state.editSubMode === 'editor') {
       els.paneEditor.classList.remove('hidden');
     }
     if (state.editSubMode === 'both' || state.editSubMode === 'preview') {
-      els.paneReview.classList.remove('hidden');
+      if (state.isVertical) {
+        els.paneVertical.classList.remove('hidden');
+      } else {
+        els.paneReview.classList.remove('hidden');
+      }
     }
   } else if (mode === 'split-file') {
     els.splitFileControls.classList.remove('hidden');
@@ -842,12 +846,6 @@ function setMode(mode) {
   } else if (mode === 'diff') {
     els.diffControls.classList.remove('hidden');
     els.paneDiff.classList.remove('hidden');
-  } else if (mode === 'vertical') {
-    els.verticalControls.classList.remove('hidden');
-    if (els.verticalSplitToggle.checked && !isMobile()) {
-      els.paneEditor.classList.remove('hidden');
-    }
-    els.paneVertical.classList.remove('hidden');
   }
 
   renderActiveModeView();
@@ -855,11 +853,13 @@ function setMode(mode) {
 
 function renderActiveModeView() {
   if (state.mode === 'edit' && state.editSubMode !== 'editor') {
-    renderReviewView();
+    if (state.isVertical) {
+      renderVerticalView(true);
+    } else {
+      renderReviewView();
+    }
   } else if (state.mode === 'diff') {
     renderDiffView();
-  } else if (state.mode === 'vertical') {
-    renderVerticalView(true);
   }
 }
 
@@ -1449,10 +1449,12 @@ function onEditorInput() {
   if (state.mode === 'edit' && state.editSubMode === 'both') {
     clearTimeout(previewSyncTimer);
     previewSyncTimer = setTimeout(() => {
-      renderReviewView();
+      if (state.isVertical) {
+        renderVerticalView(false);
+      } else {
+        renderReviewView();
+      }
     }, 120);
-  } else if (state.mode === 'vertical') {
-    renderVerticalView();
   }
 }
 
@@ -1533,7 +1535,13 @@ function bindEvents() {
   });
 
   // Vertical controls
-  els.verticalSplitToggle.addEventListener('change', () => setMode('vertical'));
+  els.btnVerticalToggle.addEventListener('click', () => {
+    state.isVertical = !state.isVertical;
+    if (state.isVertical && state.editSubMode === 'editor') {
+      state.editSubMode = isMobile() ? 'preview' : 'both';
+    }
+    setMode('edit');
+  });
   els.paneVertical.addEventListener(
     'wheel',
     (e) => {

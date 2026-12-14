@@ -25,7 +25,6 @@
           <button class="mode-tab active" data-mode="edit" title="編集・閲覧・コメント">編集・閲覧</button>
           <button class="mode-tab" data-mode="split-file" title="左右に2ファイル並べて表示">2ファイル</button>
           <button class="mode-tab" data-mode="diff" title="編集前後・履歴の差分比較">差分</button>
-          <button class="mode-tab" data-mode="vertical" title="縦書きプレビュー">縦書き</button>
         </div>
       </div>
 
@@ -108,8 +107,11 @@
               <div class="seg-group" role="group" aria-label="表示切替">
                 <button class="seg-btn" data-submode="both" title="左に編集・右に閲覧を並べて表示">両方</button>
                 <button class="seg-btn" data-submode="editor" title="テキスト編集のみ">編集</button>
-                <button class="seg-btn" data-submode="preview" title="Markdown閲覧・注釈のみ">閲覧</button>
+                <button class="seg-btn" data-submode="preview" title="閲覧・注釈のみ">閲覧</button>
               </div>
+              <button id="btn-vertical-toggle" class="toggle-btn" title="閲覧を縦書き表示に切替">縦書き</button>
+              <button id="btn-font-dec" class="small-btn" title="文字を小さく">A-</button>
+              <button id="btn-font-inc" class="small-btn" title="文字を大きく">A+</button>
             </div>
             <!-- Secondary file selector (for split-file mode) -->
             <div id="split-file-controls" class="inline-controls hidden">
@@ -125,12 +127,6 @@
               </select>
               <button id="btn-diff-layout" class="small-btn" title="並列/統合切替">左右並列</button>
               <button id="btn-restore-base" class="small-btn danger-outline hidden" title="この過去バージョンを復元">この版を復元</button>
-            </div>
-            <!-- Vertical controls -->
-            <div id="vertical-controls" class="inline-controls hidden">
-              <label class="checkbox-inline"><input id="vertical-split-toggle" type="checkbox" checked />左にエディタを表示</label>
-              <button id="btn-font-dec" class="small-btn" title="文字を小さく">A-</button>
-              <button id="btn-font-inc" class="small-btn" title="文字を大きく">A+</button>
             </div>
             <!-- Comment selection trigger -->
             <button id="btn-add-comment-selection" class="accent-btn-sm" title="選択中のテキストまたはカーソル行にコメントを追加">
@@ -222,7 +218,6 @@
       <button class="mobile-tab active" data-mode="edit">編集・閲覧</button>
       <button class="mobile-tab" data-mode="split-file">2画面</button>
       <button class="mobile-tab" data-mode="diff">差分</button>
-      <button class="mobile-tab" data-mode="vertical">縦書き</button>
     </nav>
   </div>
 
