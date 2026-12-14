@@ -100,6 +100,7 @@ const state = {
   fontSize: 16,
   searchMatches: [],
   searchIndex: -1,
+  openFolders: new Set(),
 };
 
 // DOM References
@@ -432,24 +433,32 @@ function renderFileTree() {
 
   els.fileTree.innerHTML = '';
 
-  const renderNode = (node, container) => {
+  const renderNode = (node, container, parentPath = '') => {
     const folderNames = Array.from(node.folders.keys()).sort((a, b) => a.localeCompare(b, 'ja'));
     for (const dirName of folderNames) {
       const folderNode = node.folders.get(dirName);
+      const folderPath = parentPath ? `${parentPath}/${dirName}` : dirName;
+      const isOpen = Boolean(filter) || state.openFolders.has(folderPath);
+
       const wrapper = document.createElement('div');
-      wrapper.className = 'tree-folder';
+      wrapper.className = isOpen ? 'tree-folder' : 'tree-folder closed';
 
       const header = document.createElement('div');
       header.className = 'tree-folder-header';
-      header.innerHTML = `<span>▾</span><span>📁 ${escapeHtml(dirName)}</span>`;
+      header.innerHTML = `<span>${isOpen ? '▾' : '▸'}</span><span>📁 ${escapeHtml(dirName)}</span>`;
       header.addEventListener('click', () => {
-        wrapper.classList.toggle('closed');
-        header.firstChild.textContent = wrapper.classList.contains('closed') ? '▸' : '▾';
+        const nowClosed = wrapper.classList.toggle('closed');
+        header.firstChild.textContent = nowClosed ? '▸' : '▾';
+        if (nowClosed) {
+          state.openFolders.delete(folderPath);
+        } else {
+          state.openFolders.add(folderPath);
+        }
       });
 
       const children = document.createElement('div');
       children.className = 'tree-folder-children';
-      renderNode(folderNode, children);
+      renderNode(folderNode, children, folderPath);
 
       wrapper.appendChild(header);
       wrapper.appendChild(children);
@@ -1170,6 +1179,10 @@ function bindEvents() {
   // File filter & refresh
   els.fileFilter.addEventListener('input', renderFileTree);
   $('btn-refresh-tree').addEventListener('click', connectAndLoad);
+  $('btn-collapse-all').addEventListener('click', () => {
+    state.openFolders.clear();
+    renderFileTree();
+  });
 
   // Editor events
   els.editorTextarea.addEventListener('input', onEditorInput);
