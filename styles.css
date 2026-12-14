@@ -1480,26 +1480,36 @@ html, body {
 
 /* Responsive (Mobile & Tablet) */
 @media (max-width: 820px) {
-  .topbar {
-    padding: 0 6px;
-    gap: 4px;
+  .app-shell:not(.zen-mode) {
+    padding-bottom: 46px;
   }
 
-  .topbar-left,
-  .topbar-right {
+  .topbar {
+    padding: 0 4px;
     gap: 2px;
   }
 
-  .topbar-center {
-    display: none;
+  .topbar-left {
+    gap: 0;
+    flex-shrink: 0;
+  }
+
+  .topbar-right {
+    gap: 2px;
+    flex: 1;
+    justify-content: flex-end;
+    min-width: 0;
   }
 
   .brand {
-    display: none;
+    display: none !important;
   }
 
   .topbar .icon-btn {
-    padding: 5px;
+    width: 30px;
+    height: 32px;
+    padding: 0;
+    flex-shrink: 0;
   }
 
   .topbar .icon-btn svg {
@@ -1508,20 +1518,54 @@ html, body {
   }
 
   .topbar .primary-btn {
-    padding: 5px 8px;
-    font-size: 12px;
+    padding: 4px 7px;
+    font-size: 11px;
+    gap: 3px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .view-switcher {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 46px;
+    background: var(--bg-elev);
+    border-top: 1px solid var(--border);
+    padding: 4px 6px;
+    z-index: 25;
+    justify-content: space-between;
     gap: 4px;
+  }
+
+  .view-switcher .seg-group {
+    flex: 1;
+    display: flex;
+  }
+
+  .view-switcher .seg-btn {
+    flex: 1;
+    padding: 6px 2px;
+    font-size: 11px;
+    text-align: center;
     white-space: nowrap;
   }
 
-  .mobile-bottom-bar {
-    display: flex;
+  .view-switcher .toggle-btn {
+    padding: 6px 8px;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+
+  .app-shell.zen-mode .view-switcher {
+    display: none !important;
   }
 
   .sidebar {
     position: fixed;
     top: 48px;
-    bottom: 0;
+    bottom: 46px;
     left: 0;
     width: 82vw;
     max-width: 300px;
@@ -1532,7 +1576,7 @@ html, body {
   .right-drawer {
     position: fixed;
     top: 48px;
-    bottom: 0;
+    bottom: 46px;
     right: 0;
     width: 88vw;
     max-width: 340px;

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>Novel Studio — GitHub 小説エディタ</title>
-  <link rel="stylesheet" href="styles.css?v=20261215b" />
+  <link rel="stylesheet" href="styles.css?v=20261215c" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -98,8 +98,8 @@
             <span id="file-status-pill" class="status-pill hidden">下書き保存済(未Push)</span>
           </div>
           <div class="subheader-controls">
-            <!-- Unified view switcher -->
-            <div id="view-switcher" class="inline-controls">
+            <!-- Unified view switcher (moves to bottom bar on mobile) -->
+            <div id="view-switcher" class="inline-controls view-switcher">
               <div class="seg-group" role="group" aria-label="表示切替">
                 <button class="seg-btn" data-view="both" title="左に編集・右に閲覧を並べて表示">両方</button>
                 <button class="seg-btn" data-view="editor" title="テキスト編集のみ">編集</button>
@@ -108,6 +108,8 @@
                 <button class="seg-btn" data-view="diff" title="編集前後・履歴の差分比較">差分</button>
               </div>
               <button id="btn-vertical-toggle" class="toggle-btn" title="閲覧を縦書き表示に切替">縦書き</button>
+            </div>
+            <div class="inline-controls font-size-controls">
               <button id="btn-font-dec" class="small-btn" title="文字を小さく">A-</button>
               <button id="btn-font-inc" class="small-btn" title="文字を大きく">A+</button>
             </div>
@@ -327,6 +329,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="js/app.js?v=20261215b"></script>
+  <script type="module" src="js/app.js?v=20261215c"></script>
 </body>
 </html>
