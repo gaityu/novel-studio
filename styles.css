@@ -1103,8 +1103,46 @@ html, body {
 
 .vertical-content p {
   margin: 0;
-  padding: 0;
+  padding: 2px 3px;
   text-indent: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.vertical-content p:hover,
+.vertical-content h1:hover,
+.vertical-content h2:hover,
+.vertical-content h3:hover {
+  background: var(--bg-hover);
+}
+
+.vertical-content .has-comment {
+  background: var(--comment-hl);
+  border-top: 3px solid var(--comment-hl-border);
+}
+
+.vertical-comment-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 0 8px;
+  padding: 6px 4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--warning);
+  border-radius: 4px;
+  font-family: var(--font-ui);
+  font-size: 0.78em;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.vertical-comment-actions {
+  display: inline-flex;
+  gap: 4px;
+  writing-mode: horizontal-tb;
+  -webkit-writing-mode: horizontal-tb;
 }
 
 .vertical-content .tcy {

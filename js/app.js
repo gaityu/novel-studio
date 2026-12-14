@@ -1357,19 +1357,91 @@ function renderVerticalView(resetScroll = false) {
     els.verticalContent.innerHTML = '';
     return;
   }
+  const prevScroll = els.paneVertical.scrollLeft;
   const lines = state.currentFile.content.replace(/\r\n/g, '\n').split('\n');
-  const html = lines
-    .map((line) => {
-      if (line.startsWith('### ')) return `<h3>${formatNovelLineHtml(line.slice(4))}</h3>`;
-      if (line.startsWith('## ')) return `<h2>${formatNovelLineHtml(line.slice(3))}</h2>`;
-      if (line.startsWith('# ')) return `<h1>${formatNovelLineHtml(line.slice(2))}</h1>`;
-      return `<p>${formatNovelLineHtml(line)}</p>`;
-    })
-    .join('');
-  els.verticalContent.innerHTML = html;
-  if (resetScroll) {
-    els.paneVertical.scrollLeft = 0;
+  const fileComments = state.comments.filter(
+    (c) => c.file === state.currentFile.path && !c.resolved
+  );
+  const byLine = new Map();
+  for (const c of fileComments) {
+    if (!byLine.has(c.line)) byLine.set(c.line, []);
+    byLine.get(c.line).push(c);
   }
+
+  const frag = document.createDocumentFragment();
+  lines.forEach((line, idx) => {
+    const lineNum = idx + 1;
+    const lineComments = byLine.get(lineNum) || [];
+
+    let tag = 'p';
+    let bodyText = line;
+    if (line.startsWith('### ')) {
+      tag = 'h3';
+      bodyText = line.slice(4);
+    } else if (line.startsWith('## ')) {
+      tag = 'h2';
+      bodyText = line.slice(3);
+    } else if (line.startsWith('# ')) {
+      tag = 'h1';
+      bodyText = line.slice(2);
+    }
+
+    const el = document.createElement(tag);
+    el.dataset.line = String(lineNum);
+    if (lineComments.length > 0) el.classList.add('has-comment');
+    el.innerHTML = formatNovelLineHtml(bodyText);
+    el.addEventListener('click', () => {
+      const sel = window.getSelection()?.toString().trim();
+      openCommentModal(lineNum, sel || line.trim());
+    });
+    frag.appendChild(el);
+
+    for (const c of lineComments) {
+      const note = document.createElement('div');
+      note.className = 'vertical-comment-note';
+
+      const textSpan = document.createElement('span');
+      textSpan.textContent = `💬 ${c.body}`;
+
+      const actions = document.createElement('span');
+      actions.className = 'vertical-comment-actions';
+
+      const btnResolve = document.createElement('button');
+      btnResolve.className = 'small-btn';
+      btnResolve.textContent = '解決';
+      btnResolve.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        c.resolved = true;
+        renderComments();
+        renderFileTree();
+        renderVerticalView(false);
+        await persistComments();
+      });
+
+      const btnDel = document.createElement('button');
+      btnDel.className = 'small-btn danger-outline';
+      btnDel.textContent = '削除';
+      btnDel.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!confirm('このコメントを削除しますか？')) return;
+        state.comments = state.comments.filter((x) => x.id !== c.id);
+        renderComments();
+        renderFileTree();
+        renderVerticalView(false);
+        await persistComments();
+      });
+
+      actions.appendChild(btnResolve);
+      actions.appendChild(btnDel);
+      note.appendChild(textSpan);
+      note.appendChild(actions);
+      frag.appendChild(note);
+    }
+  });
+
+  els.verticalContent.innerHTML = '';
+  els.verticalContent.appendChild(frag);
+  els.paneVertical.scrollLeft = resetScroll ? 0 : prevScroll;
 }
 
 // Comments UI
@@ -1408,7 +1480,10 @@ async function submitComment() {
   els.commentModal.classList.add('hidden');
   renderComments();
   renderFileTree();
-  if (state.mode === 'edit' && state.editSubMode !== 'editor') renderReviewView();
+  if (state.mode === 'edit' && state.editSubMode !== 'editor') {
+    if (state.isVertical) renderVerticalView(false);
+    else renderReviewView();
+  }
 
   setStatus('コメントを下書き保存しました');
   try {
@@ -1467,7 +1542,10 @@ function renderComments() {
       c.resolved = !c.resolved;
       renderComments();
       renderFileTree();
-      if (state.mode === 'edit' && state.editSubMode !== 'editor') renderReviewView();
+      if (state.mode === 'edit' && state.editSubMode !== 'editor') {
+        if (state.isVertical) renderVerticalView(false);
+        else renderReviewView();
+      }
       try {
         await persistComments(`${c.resolved ? 'Resolve' : 'Reopen'} comment ${c.id}`);
       } catch (err) {
@@ -1480,7 +1558,10 @@ function renderComments() {
       state.comments = state.comments.filter((item) => item.id !== c.id);
       renderComments();
       renderFileTree();
-      if (state.mode === 'edit' && state.editSubMode !== 'editor') renderReviewView();
+      if (state.mode === 'edit' && state.editSubMode !== 'editor') {
+        if (state.isVertical) renderVerticalView(false);
+        else renderReviewView();
+      }
       try {
         await persistComments(`Delete comment ${c.id}`);
         showToast('コメントを削除しました');
