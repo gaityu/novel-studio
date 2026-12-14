@@ -79,8 +79,7 @@ const DEMO_HISTORY = {
 
 // App State
 const state = {
-  mode: 'edit', // edit | split-file | diff
-  editSubMode: window.innerWidth <= 820 ? 'preview' : 'both', // both | editor | preview
+  view: window.innerWidth <= 820 ? 'preview' : 'both', // both | editor | preview | split-file | diff
   isVertical: false,
   isDemo: true,
   config: {
@@ -140,7 +139,6 @@ const els = {
   secondaryFileSelect: $('secondary-file-select'),
   btnSaveSecondary: $('btn-save-secondary'),
 
-  editViewControls: $('edit-view-controls'),
   splitFileControls: $('split-file-controls'),
   diffControls: $('diff-controls'),
   diffBaseSelect: $('diff-base-select'),
@@ -238,24 +236,25 @@ function jumpToLine(lineNum) {
     offset += lines[i].length + 1;
   }
   const lineLen = (lines[lineNum - 1] || '').length;
-  if (state.mode === 'edit' && state.editSubMode === 'preview') {
-    const target = els.reviewParagraphs.querySelector(`[data-line="${lineNum}"]`);
+  if (state.view === 'preview') {
+    const container = state.isVertical ? els.verticalContent : els.reviewParagraphs;
+    const target = container.querySelector(`[data-line="${lineNum}"]`);
     if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
       return;
     }
   }
-  if (state.mode !== 'edit' && state.mode !== 'split-file' && state.mode !== 'vertical') {
-    setMode('edit');
+  if (state.view === 'diff') {
+    setView(isMobile() ? 'editor' : 'both');
   }
   els.editorTextarea.focus();
   els.editorTextarea.setSelectionRange(offset, offset + lineLen);
-  // Approximate scroll position
   const ratio = Math.max(0, (lineNum - 3) / Math.max(1, lines.length));
   els.editorTextarea.scrollTop = els.editorTextarea.scrollHeight * ratio;
-  if (state.mode === 'edit' && state.editSubMode === 'both') {
-    const target = els.reviewParagraphs.querySelector(`[data-line="${lineNum}"]`);
-    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (state.view === 'both') {
+    const container = state.isVertical ? els.verticalContent : els.reviewParagraphs;
+    const target = container.querySelector(`[data-line="${lineNum}"]`);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
   }
 }
 
@@ -835,7 +834,7 @@ function renderHistoryPanel() {
     `;
     item.addEventListener('click', async () => {
       await selectDiffBase(c.sha);
-      setMode('diff');
+      setView('diff');
       closeAllMobileDrawers();
     });
     els.historyList.appendChild(item);
@@ -869,27 +868,19 @@ async function selectDiffBase(key) {
   renderDiffView();
 }
 
-// View Modes
-function setEditSubMode(subMode) {
-  state.editSubMode = subMode;
-  document.querySelectorAll('.seg-btn[data-submode]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.submode === subMode);
-  });
-  if (state.mode === 'edit') {
-    setMode('edit');
-  }
+// Unified View Switching
+function isPreviewVisible() {
+  return state.view === 'both' || state.view === 'preview';
 }
 
-function setMode(mode) {
-  state.mode = mode;
+function setView(view) {
+  state.view = view;
 
-  // Update tab highlights
-  document.querySelectorAll('.mode-tab, .mobile-tab').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.mode === mode);
+  document.querySelectorAll('.seg-btn[data-view]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === view);
   });
+  els.btnVerticalToggle.classList.toggle('active', state.isVertical);
 
-  // Hide all mode-specific controls & panes
-  els.editViewControls.classList.add('hidden');
   els.splitFileControls.classList.add('hidden');
   els.diffControls.classList.add('hidden');
 
@@ -899,32 +890,25 @@ function setMode(mode) {
   els.paneDiff.classList.add('hidden');
   els.paneVertical.classList.add('hidden');
 
-  els.panesContainer.className = `panes-container mode-${mode}`;
+  els.panesContainer.className = `panes-container view-${view}`;
 
-  if (mode === 'edit') {
-    els.editViewControls.classList.remove('hidden');
-    document.querySelectorAll('.seg-btn[data-submode]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.submode === state.editSubMode);
-    });
-    els.btnVerticalToggle.classList.toggle('active', state.isVertical);
-    if (state.editSubMode === 'both' || state.editSubMode === 'editor') {
-      els.paneEditor.classList.remove('hidden');
+  if (view === 'both' || view === 'editor') {
+    els.paneEditor.classList.remove('hidden');
+  }
+  if (view === 'both' || view === 'preview') {
+    if (state.isVertical) {
+      els.paneVertical.classList.remove('hidden');
+    } else {
+      els.paneReview.classList.remove('hidden');
     }
-    if (state.editSubMode === 'both' || state.editSubMode === 'preview') {
-      if (state.isVertical) {
-        els.paneVertical.classList.remove('hidden');
-      } else {
-        els.paneReview.classList.remove('hidden');
-      }
-    }
-  } else if (mode === 'split-file') {
+  } else if (view === 'split-file') {
     els.splitFileControls.classList.remove('hidden');
     els.paneEditor.classList.remove('hidden');
     els.paneSecondary.classList.remove('hidden');
     if (!state.secondaryFile && els.secondaryFileSelect.value) {
       openSecondaryFile(els.secondaryFileSelect.value);
     }
-  } else if (mode === 'diff') {
+  } else if (view === 'diff') {
     els.diffControls.classList.remove('hidden');
     els.paneDiff.classList.remove('hidden');
   }
@@ -933,13 +917,13 @@ function setMode(mode) {
 }
 
 function renderActiveModeView() {
-  if (state.mode === 'edit' && state.editSubMode !== 'editor') {
+  if (isPreviewVisible()) {
     if (state.isVertical) {
       renderVerticalView(true);
     } else {
       renderReviewView();
     }
-  } else if (state.mode === 'diff') {
+  } else if (state.view === 'diff') {
     renderDiffView();
   }
 }
@@ -1481,7 +1465,7 @@ async function submitComment() {
   els.commentModal.classList.add('hidden');
   renderComments();
   renderFileTree();
-  if (state.mode === 'edit' && state.editSubMode !== 'editor') {
+  if (isPreviewVisible()) {
     if (state.isVertical) renderVerticalView(false);
     else renderReviewView();
   }
@@ -1543,7 +1527,7 @@ function renderComments() {
       c.resolved = !c.resolved;
       renderComments();
       renderFileTree();
-      if (state.mode === 'edit' && state.editSubMode !== 'editor') {
+      if (isPreviewVisible()) {
         if (state.isVertical) renderVerticalView(false);
         else renderReviewView();
       }
@@ -1559,7 +1543,7 @@ function renderComments() {
       state.comments = state.comments.filter((item) => item.id !== c.id);
       renderComments();
       renderFileTree();
-      if (state.mode === 'edit' && state.editSubMode !== 'editor') {
+      if (isPreviewVisible()) {
         if (state.isVertical) renderVerticalView(false);
         else renderReviewView();
       }
@@ -1617,8 +1601,8 @@ function focusSearchMatch(index) {
   const len = state.searchMatches.length;
   state.searchIndex = ((index % len) + len) % len;
   const hit = state.searchMatches[state.searchIndex];
-  if (state.mode !== 'edit' && state.mode !== 'split-file') {
-    setMode('edit');
+  if (state.view !== 'editor' && state.view !== 'both' && state.view !== 'split-file') {
+    setView(isMobile() ? 'editor' : 'both');
   }
   els.editorTextarea.focus();
   els.editorTextarea.setSelectionRange(hit.start, hit.end);
@@ -1685,7 +1669,7 @@ function onEditorInput() {
   updateSaveIndicator();
   updateStats();
   setStatus('下書き自動保存済');
-  if (state.mode === 'edit' && state.editSubMode === 'both') {
+  if (state.view === 'both') {
     clearTimeout(previewSyncTimer);
     previewSyncTimer = setTimeout(() => {
       if (state.isVertical) {
@@ -1699,14 +1683,9 @@ function onEditorInput() {
 
 // Event Bindings
 function bindEvents() {
-  // Mode tabs
-  document.querySelectorAll('.mode-tab, .mobile-tab').forEach((btn) => {
-    btn.addEventListener('click', () => setMode(btn.dataset.mode));
-  });
-
-  // Edit/Review sub-mode switcher
-  document.querySelectorAll('.seg-btn[data-submode]').forEach((btn) => {
-    btn.addEventListener('click', () => setEditSubMode(btn.dataset.submode));
+  // Unified view switcher
+  document.querySelectorAll('.seg-btn[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => setView(btn.dataset.view));
   });
 
   // Sidebar toggle
@@ -1773,17 +1752,18 @@ function bindEvents() {
     if (!confirm('選択中の過去バージョンの内容をエディタに復元しますか？（まだ自動保存はされません）')) return;
     els.editorTextarea.value = state.diffBaseContent;
     onEditorInput();
-    setMode('edit');
-    showToast('過去バージョンを復元しました。「保存」を押すと確定します', 'success');
+    setView(isMobile() ? 'editor' : 'both');
+    showToast('過去バージョンを復元しました。「GitHub反映」を押すと確定します', 'success');
   });
 
   // Vertical controls
   els.btnVerticalToggle.addEventListener('click', () => {
     state.isVertical = !state.isVertical;
-    if (state.isVertical && state.editSubMode === 'editor') {
-      state.editSubMode = isMobile() ? 'preview' : 'both';
+    if (state.isVertical && !isPreviewVisible()) {
+      setView(isMobile() ? 'preview' : 'both');
+    } else {
+      setView(state.view);
     }
-    setMode('edit');
   });
   els.paneVertical.addEventListener(
     'wheel',
@@ -2013,7 +1993,7 @@ async function init() {
     els.sidebar.classList.add('collapsed');
   }
   bindEvents();
-  setMode('edit');
+  setView(state.view);
   const configured = loadConfig();
   await connectAndLoad();
   if (!configured) {

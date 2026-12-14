@@ -1521,7 +1521,7 @@ html, body {
   .sidebar {
     position: fixed;
     top: 48px;
-    bottom: 46px;
+    bottom: 0;
     left: 0;
     width: 82vw;
     max-width: 300px;
@@ -1532,7 +1532,7 @@ html, body {
   .right-drawer {
     position: fixed;
     top: 48px;
-    bottom: 46px;
+    bottom: 0;
     right: 0;
     width: 88vw;
     max-width: 340px;
@@ -1540,13 +1540,13 @@ html, body {
     box-shadow: -4px 0 20px rgba(0, 0, 0, 0.4);
   }
 
-  .panes-container.mode-split-file,
-  .panes-container.mode-edit {
+  .panes-container.view-split-file,
+  .panes-container.view-both {
     flex-direction: column;
   }
 
-  .panes-container.mode-split-file .pane + .pane:not(.hidden),
-  .panes-container.mode-edit .pane + .pane:not(.hidden) {
+  .panes-container.view-split-file .pane + .pane:not(.hidden),
+  .panes-container.view-both .pane + .pane:not(.hidden) {
     border-left: none;
     border-top: 2px solid var(--border);
   }

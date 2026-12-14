@@ -20,14 +20,6 @@
         </div>
       </div>
 
-      <div class="topbar-center">
-        <div class="mode-tabs" role="tablist" aria-label="表示モード">
-          <button class="mode-tab active" data-mode="edit" title="編集・閲覧・コメント">編集・閲覧</button>
-          <button class="mode-tab" data-mode="split-file" title="左右に2ファイル並べて表示">2ファイル</button>
-          <button class="mode-tab" data-mode="diff" title="編集前後・履歴の差分比較">差分</button>
-        </div>
-      </div>
-
       <div class="topbar-right">
         <button id="btn-search" class="icon-btn" title="検索・置換 (Ctrl+F)">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -105,18 +97,20 @@
             <span id="file-status-pill" class="status-pill hidden">下書き保存済(未Push)</span>
           </div>
           <div class="subheader-controls">
-            <!-- Edit/Review sub-mode switcher -->
-            <div id="edit-view-controls" class="inline-controls">
+            <!-- Unified view switcher -->
+            <div id="view-switcher" class="inline-controls">
               <div class="seg-group" role="group" aria-label="表示切替">
-                <button class="seg-btn" data-submode="both" title="左に編集・右に閲覧を並べて表示">両方</button>
-                <button class="seg-btn" data-submode="editor" title="テキスト編集のみ">編集</button>
-                <button class="seg-btn" data-submode="preview" title="閲覧・注釈のみ">閲覧</button>
+                <button class="seg-btn" data-view="both" title="左に編集・右に閲覧を並べて表示">両方</button>
+                <button class="seg-btn" data-view="editor" title="テキスト編集のみ">編集</button>
+                <button class="seg-btn" data-view="preview" title="閲覧・注釈のみ">閲覧</button>
+                <button class="seg-btn" data-view="split-file" title="2ファイルを並べて表示">2ファイル</button>
+                <button class="seg-btn" data-view="diff" title="編集前後・履歴の差分比較">差分</button>
               </div>
               <button id="btn-vertical-toggle" class="toggle-btn" title="閲覧を縦書き表示に切替">縦書き</button>
               <button id="btn-font-dec" class="small-btn" title="文字を小さく">A-</button>
               <button id="btn-font-inc" class="small-btn" title="文字を大きく">A+</button>
             </div>
-            <!-- Secondary file selector (for split-file mode) -->
+            <!-- Secondary file selector (for split-file view) -->
             <div id="split-file-controls" class="inline-controls hidden">
               <label for="secondary-file-select">比較ファイル:</label>
               <select id="secondary-file-select"></select>
@@ -215,13 +209,6 @@
         <div id="history-list" class="history-list"></div>
       </aside>
     </div>
-
-    <!-- Mobile Bottom Mode Bar -->
-    <nav class="mobile-bottom-bar" aria-label="モバイル表示切替">
-      <button class="mobile-tab active" data-mode="edit">編集・閲覧</button>
-      <button class="mobile-tab" data-mode="split-file">2ファイル</button>
-      <button class="mobile-tab" data-mode="diff">差分</button>
-    </nav>
 
     <!-- Floating Exit Fullscreen Button -->
     <button id="btn-exit-zen" class="exit-zen-btn hidden" title="全画面表示を終了 (Esc)" aria-label="全画面表示を終了">
