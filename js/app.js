@@ -1000,8 +1000,58 @@ function renderReviewView() {
   );
   const byLine = new Map();
   for (const c of fileComments) {
-    byLine.set(c.line, (byLine.get(c.line) || 0) + 1);
+    if (!byLine.has(c.line)) byLine.set(c.line, []);
+    byLine.get(c.line).push(c);
   }
+
+  const createInlineCommentsEl = (commentsForLine) => {
+    if (!commentsForLine || commentsForLine.length === 0) return null;
+    const wrap = document.createElement('div');
+    wrap.className = 'inline-comment-list';
+    for (const c of commentsForLine) {
+      const item = document.createElement('div');
+      item.className = 'inline-comment-item';
+
+      const textEl = document.createElement('div');
+      textEl.className = 'inline-comment-text';
+      textEl.textContent = `💬 ${c.body}`;
+
+      const actions = document.createElement('div');
+      actions.className = 'inline-comment-actions';
+
+      const btnResolve = document.createElement('button');
+      btnResolve.className = 'small-btn';
+      btnResolve.textContent = '解決';
+      btnResolve.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        c.resolved = true;
+        renderComments();
+        renderFileTree();
+        renderReviewView();
+        await persistComments();
+      });
+
+      const btnDel = document.createElement('button');
+      btnDel.className = 'small-btn danger-outline';
+      btnDel.textContent = '削除';
+      btnDel.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!confirm('このコメントを削除しますか？')) return;
+        state.comments = state.comments.filter((x) => x.id !== c.id);
+        renderComments();
+        renderFileTree();
+        renderReviewView();
+        await persistComments();
+      });
+
+      actions.appendChild(btnResolve);
+      actions.appendChild(btnDel);
+      item.appendChild(textEl);
+      item.appendChild(actions);
+      wrap.appendChild(item);
+    }
+    return wrap;
+  };
 
   const frag = document.createDocumentFragment();
   let inCodeFence = false;
@@ -1068,7 +1118,8 @@ function renderReviewView() {
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i];
     const lineNum = i + 1;
-    const count = byLine.get(lineNum) || 0;
+    const lineComments = byLine.get(lineNum) || [];
+    const count = lineComments.length;
 
     // Code fence toggle
     if (/^\s*```/.test(text)) {
@@ -1082,12 +1133,17 @@ function renderReviewView() {
       tableWrap.className = 'review-md-table-wrap';
       const table = document.createElement('table');
       table.className = 'review-md-table';
+      const tableComments = [];
 
       // Header row
       const thead = document.createElement('thead');
       const hTr = document.createElement('tr');
-      const hCount = byLine.get(lineNum) || 0;
-      if (hCount > 0) hTr.classList.add('has-comment');
+      const hComments = byLine.get(lineNum) || [];
+      const hCount = hComments.length;
+      if (hCount > 0) {
+        hTr.classList.add('has-comment');
+        tableComments.push(...hComments);
+      }
       hTr.dataset.line = String(lineNum);
       const headerCells = splitTableCells(text);
       headerCells.forEach((cell, idx) => {
@@ -1109,10 +1165,14 @@ function renderReviewView() {
       while (i < lines.length && isMarkdownTableRow(lines[i])) {
         const rowLineNum = i + 1;
         const rowText = lines[i];
-        const rCount = byLine.get(rowLineNum) || 0;
+        const rComments = byLine.get(rowLineNum) || [];
+        const rCount = rComments.length;
         const tr = document.createElement('tr');
         tr.dataset.line = String(rowLineNum);
-        if (rCount > 0) tr.classList.add('has-comment');
+        if (rCount > 0) {
+          tr.classList.add('has-comment');
+          tableComments.push(...rComments);
+        }
         const cells = splitTableCells(rowText);
         cells.forEach((cell, idx) => {
           const td = document.createElement('td');
@@ -1131,6 +1191,8 @@ function renderReviewView() {
       table.appendChild(tbody);
       tableWrap.appendChild(table);
       frag.appendChild(tableWrap);
+      const tableInlineComments = createInlineCommentsEl(tableComments);
+      if (tableInlineComments) frag.appendChild(tableInlineComments);
       continue;
     }
 
@@ -1203,6 +1265,8 @@ function renderReviewView() {
 
     attachLineClick(div, lineNum, text);
     frag.appendChild(div);
+    const inlineCommentsEl = createInlineCommentsEl(lineComments);
+    if (inlineCommentsEl) frag.appendChild(inlineCommentsEl);
   }
 
   els.reviewParagraphs.innerHTML = '';

@@ -809,6 +809,43 @@ html, body {
   vertical-align: middle;
 }
 
+.inline-comment-list {
+  margin: 4px 0 8px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inline-comment-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-elev);
+  border-left: 3px solid var(--warning);
+  border-top: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  border-radius: 0 6px 6px 0;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.inline-comment-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  flex: 1;
+}
+
+.inline-comment-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 /* Markdown styles inside Review mode */
 .review-md-h1 {
   font-family: var(--font-ui);
