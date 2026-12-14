@@ -954,22 +954,22 @@ html, body {
 
 /* Vertical Preview Pane */
 .pane-vertical {
+  display: block;
   background: var(--bg);
+  writing-mode: vertical-rl;
+  -webkit-writing-mode: vertical-rl;
+  text-orientation: mixed;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 24px 20px;
 }
 
 .vertical-content {
-  writing-mode: vertical-rl;
-  -webkit-writing-mode: vertical-rl;
-  text-orientation: mixed;
   font-family: var(--font-novel);
   font-size: calc(var(--editor-font-size) + 1px);
   line-height: 2.0;
   letter-spacing: 0.06em;
   height: 100%;
-  margin-left: auto;
   padding: 12px 24px;
 }
 

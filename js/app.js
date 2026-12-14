@@ -859,7 +859,7 @@ function renderActiveModeView() {
   } else if (state.mode === 'diff') {
     renderDiffView();
   } else if (state.mode === 'vertical') {
-    renderVerticalView();
+    renderVerticalView(true);
   }
 }
 
@@ -1201,7 +1201,7 @@ function formatNovelLineHtml(rawLine) {
   return html || '&nbsp;';
 }
 
-function renderVerticalView() {
+function renderVerticalView(resetScroll = false) {
   if (!state.currentFile) {
     els.verticalContent.innerHTML = '';
     return;
@@ -1216,6 +1216,9 @@ function renderVerticalView() {
     })
     .join('');
   els.verticalContent.innerHTML = html;
+  if (resetScroll) {
+    els.paneVertical.scrollLeft = 0;
+  }
 }
 
 // Comments UI
@@ -1531,6 +1534,16 @@ function bindEvents() {
 
   // Vertical controls
   els.verticalSplitToggle.addEventListener('change', () => setMode('vertical'));
+  els.paneVertical.addEventListener(
+    'wheel',
+    (e) => {
+      if (e.deltaY !== 0 && Math.abs(e.deltaX) < Math.abs(e.deltaY)) {
+        e.preventDefault();
+        els.paneVertical.scrollLeft -= e.deltaY;
+      }
+    },
+    { passive: false }
+  );
   $('btn-font-inc').addEventListener('click', () => {
     state.fontSize = Math.min(26, state.fontSize + 2);
     document.documentElement.style.setProperty('--editor-font-size', `${state.fontSize}px`);
