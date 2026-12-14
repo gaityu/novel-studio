@@ -1,16 +1,17 @@
-import { GitHubClient } from './github.js?v=20261215i';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215i';
+import { GitHubClient } from './github.js?v=20261215j';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215j';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215i';
+} from './comments.js?v=20261215j';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
 const STORAGE_KEY_DRAFTS_PREFIX = 'novel_studio_drafts_v1:';
+const STORAGE_KEY_LAST_STATE_PREFIX = 'novel_studio_last_state_v1:';
 
 const DEMO_FILES = {
   'chapters/01_prologue.md': `# 第一話　雨上がりの駅舎
@@ -369,6 +370,62 @@ function totalPendingCount() {
   return getPendingCommitFiles().length;
 }
 
+function getLastStateStorageKey() {
+  if (state.isDemo) return `${STORAGE_KEY_LAST_STATE_PREFIX}demo`;
+  return `${STORAGE_KEY_LAST_STATE_PREFIX}${state.config.owner}/${state.config.repo}/${state.config.branch}`;
+}
+
+function loadLastOpenedState() {
+  try {
+    const raw = localStorage.getItem(getLastStateStorageKey());
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLastOpenedState(patch) {
+  try {
+    const current = loadLastOpenedState();
+    localStorage.setItem(getLastStateStorageKey(), JSON.stringify({ ...current, ...patch }));
+  } catch {
+    // ignore
+  }
+}
+
+function pickInitialFile() {
+  const last = loadLastOpenedState();
+  // 1. Last opened file in this repo
+  if (last.lastFile && state.files.some((f) => f.path === last.lastFile)) {
+    return last.lastFile;
+  }
+  // 2. Any file that has unsynced local drafts
+  for (const draftPath of state.draftFiles.keys()) {
+    if (state.files.some((f) => f.path === draftPath)) {
+      return draftPath;
+    }
+  }
+  // 3. Fallback: skip hidden/config/README files and pick prose .md/.txt
+  const isMetaFile = (p) =>
+    p === state.config.commentFile ||
+    /(^|\/)\./.test(p) ||
+    /(^|\/)readme\.md$/i.test(p) ||
+    /(^|\/)claude\.md$/i.test(p);
+
+  const prose = state.files.find((f) => !isMetaFile(f.path) && /\.(md|txt)$/i.test(f.path));
+  return (prose || state.files[0])?.path || null;
+}
+
+function expandParentFolders(filePath) {
+  if (!filePath) return;
+  const parts = filePath.split('/');
+  let acc = '';
+  for (let i = 0; i < parts.length - 1; i++) {
+    acc = acc ? `${acc}/${parts[i]}` : parts[i];
+    state.openFolders.add(acc);
+  }
+}
+
 // Config & Connection
 function loadConfig() {
   try {
@@ -485,13 +542,15 @@ async function connectAndLoad() {
     renderComments();
     updateSaveIndicator();
 
-    // Open first novel file automatically if nothing is open
-    const preferred =
-      state.files.find(
-        (f) => f.path !== state.config.commentFile && /\.(md|txt)$/i.test(f.path)
-      ) || state.files[0];
-    if (preferred) {
-      await openFile(preferred.path);
+    // Open last viewed file (or best initial file)
+    const initialPath = pickInitialFile();
+    if (initialPath) {
+      expandParentFolders(initialPath);
+      await openFile(initialPath);
+    }
+    const lastState = loadLastOpenedState();
+    if (lastState.lastSecondaryFile && state.files.some((f) => f.path === lastState.lastSecondaryFile)) {
+      els.secondaryFileSelect.value = lastState.lastSecondaryFile;
     }
     if (totalPendingCount() > 0) {
       showToast(`前回のローカル下書き（${totalPendingCount()}件）を復元しました`);
@@ -690,6 +749,7 @@ async function openFile(path) {
     };
     state.diffBaseKey = 'saved';
     state.diffBaseContent = savedContent;
+    saveLastOpenedState({ lastFile: path });
 
     els.currentFilePath.textContent = path;
     els.editorTextarea.value = content;
@@ -727,6 +787,7 @@ async function openSecondaryFile(path) {
     }
     const content = state.draftFiles.has(path) ? state.draftFiles.get(path) : savedContent;
     state.secondaryFile = { path, sha, savedContent, content };
+    saveLastOpenedState({ lastSecondaryFile: path });
     els.secondaryFileLabel.textContent = path;
     els.secondaryTextarea.value = content;
     renderSecondaryPane();
