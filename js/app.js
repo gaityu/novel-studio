@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261215e';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215e';
+import { GitHubClient } from './github.js?v=20261215g';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215g';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215e';
+} from './comments.js?v=20261215g';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -180,6 +180,11 @@ const els = {
   commentQuotePreview: $('comment-quote-preview'),
   commentLineInput: $('comment-line-input'),
   commentBodyInput: $('comment-body-input'),
+  modalPaneComment: $('modal-pane-comment'),
+  modalPaneEditline: $('modal-pane-editline'),
+  lineEditInput: $('line-edit-input'),
+  btnCommentSubmit: $('btn-comment-submit'),
+  btnLineEditSubmit: $('btn-line-edit-submit'),
 
   commitModal: $('commit-modal'),
   commitMessageInput: $('commit-message-input'),
@@ -1571,8 +1576,23 @@ function renderVerticalView(resetScroll = false) {
   els.paneVertical.scrollLeft = resetScroll ? 0 : prevScroll;
 }
 
-// Comments UI
-function openCommentModal(lineNum, quote) {
+// Comments & Inline Line Edit Modal
+function setCommentModalTab(tab) {
+  const isEdit = tab === 'editline';
+  document.querySelectorAll('[data-modal-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.modalTab === tab);
+  });
+  els.modalPaneComment?.classList.toggle('hidden', isEdit);
+  els.modalPaneEditline?.classList.toggle('hidden', !isEdit);
+  els.btnCommentSubmit?.classList.toggle('hidden', isEdit);
+  els.btnLineEditSubmit?.classList.toggle('hidden', !isEdit);
+  setTimeout(() => {
+    if (isEdit) els.lineEditInput?.focus();
+    else els.commentBodyInput?.focus();
+  }, 40);
+}
+
+function openCommentModal(lineNum, quote, defaultTab = 'comment') {
   if (!state.currentFile) {
     showToast('先にファイルを開いてください', 'error');
     return;
@@ -1580,8 +1600,26 @@ function openCommentModal(lineNum, quote) {
   els.commentLineInput.value = String(lineNum);
   els.commentQuotePreview.textContent = quote || `(${lineNum}行目)`;
   els.commentBodyInput.value = '';
+  if (els.lineEditInput) {
+    els.lineEditInput.value = getLineText(state.currentFile.content, lineNum);
+  }
   els.commentModal.classList.remove('hidden');
-  setTimeout(() => els.commentBodyInput.focus(), 50);
+  setCommentModalTab(defaultTab);
+}
+
+function submitLineEditFromModal() {
+  if (!state.currentFile || !els.lineEditInput) return;
+  const lineNum = parseInt(els.commentLineInput.value, 10) || 1;
+  const lines = state.currentFile.content.replace(/\r\n/g, '\n').split('\n');
+  lines[lineNum - 1] = els.lineEditInput.value;
+  els.editorTextarea.value = lines.join('\n');
+  onEditorInput();
+  els.commentModal.classList.add('hidden');
+  if (isPreviewVisible()) {
+    if (state.isVertical) renderVerticalView(false);
+    else renderReviewView();
+  }
+  showToast('該当行を反映しました（下書き自動保存済）', 'success');
 }
 
 async function submitComment() {
@@ -1967,10 +2005,20 @@ function bindEvents() {
     openCommentModal(lineNum, quote);
   });
 
-  // Comment modal
+  // Comment / Line Edit modal
+  document.querySelectorAll('[data-modal-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => setCommentModalTab(btn.dataset.modalTab));
+  });
   $('btn-comment-modal-close').addEventListener('click', () => els.commentModal.classList.add('hidden'));
   $('btn-comment-cancel').addEventListener('click', () => els.commentModal.classList.add('hidden'));
   $('btn-comment-submit').addEventListener('click', submitComment);
+  els.btnLineEditSubmit?.addEventListener('click', submitLineEditFromModal);
+  els.lineEditInput?.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      submitLineEditFromModal();
+    }
+  });
 
   // Right drawers
   $('btn-comments').addEventListener('click', () => {

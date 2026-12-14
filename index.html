@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>Novel Studio — GitHub 小説エディタ</title>
-  <link rel="stylesheet" href="styles.css?v=20261215f" />
+  <link rel="stylesheet" href="styles.css?v=20261215g" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -227,23 +227,33 @@
     </button>
   </div>
 
-  <!-- Floating Comment Modal -->
+  <!-- Floating Comment / Line Edit Modal -->
   <div id="comment-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>コメントを追加</h3>
+        <div class="seg-group" role="tablist" aria-label="操作切替">
+          <button id="tab-modal-comment" class="seg-btn active" data-modal-tab="comment">💬 コメント</button>
+          <button id="tab-modal-editline" class="seg-btn" data-modal-tab="editline">✎ この行を編集</button>
+        </div>
         <button id="btn-comment-modal-close" class="icon-btn-sm">✕</button>
       </div>
       <div class="modal-body">
-        <div class="quote-preview-label">対象箇所（自動引用・編集不要）:</div>
-        <blockquote id="comment-quote-preview" class="quote-preview"></blockquote>
         <input type="hidden" id="comment-line-input" />
-        <label class="field-label" for="comment-body-input">コメント・AIへの修正指示</label>
-        <textarea id="comment-body-input" rows="4" placeholder="例：ここの感情描写をもう少し丁寧に。直前の会話と少し矛盾しているかも。"></textarea>
+        <div id="modal-pane-comment" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="quote-preview-label">対象箇所（自動引用・編集不要）:</div>
+          <blockquote id="comment-quote-preview" class="quote-preview"></blockquote>
+          <label class="field-label" for="comment-body-input">コメント・AIへの修正指示</label>
+          <textarea id="comment-body-input" rows="4" placeholder="例：ここの感情描写をもう少し丁寧に。直前の会話と少し矛盾しているかも。"></textarea>
+        </div>
+        <div id="modal-pane-editline" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+          <label class="field-label" for="line-edit-input">該当段落を直接編集（下書き自動保存）</label>
+          <textarea id="line-edit-input" rows="5"></textarea>
+        </div>
       </div>
       <div class="modal-footer">
         <button id="btn-comment-cancel" class="secondary-btn">キャンセル</button>
         <button id="btn-comment-submit" class="primary-btn">コメントを保存</button>
+        <button id="btn-line-edit-submit" class="primary-btn hidden">この行を反映</button>
       </div>
     </div>
   </div>
@@ -337,6 +347,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="js/app.js?v=20261215e"></script>
+  <script type="module" src="js/app.js?v=20261215g"></script>
 </body>
 </html>
