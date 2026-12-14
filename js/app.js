@@ -78,7 +78,8 @@ const DEMO_HISTORY = {
 
 // App State
 const state = {
-  mode: 'edit', // edit | review | split-file | diff | vertical
+  mode: 'edit', // edit | split-file | diff | vertical
+  editSubMode: window.innerWidth <= 820 ? 'preview' : 'both', // both | editor | preview
   isDemo: true,
   config: {
     owner: '',
@@ -131,6 +132,7 @@ const els = {
   secondaryFileSelect: $('secondary-file-select'),
   btnSaveSecondary: $('btn-save-secondary'),
 
+  editViewControls: $('edit-view-controls'),
   splitFileControls: $('split-file-controls'),
   diffControls: $('diff-controls'),
   diffBaseSelect: $('diff-base-select'),
@@ -229,7 +231,7 @@ function jumpToLine(lineNum) {
     offset += lines[i].length + 1;
   }
   const lineLen = (lines[lineNum - 1] || '').length;
-  if (state.mode === 'review') {
+  if (state.mode === 'edit' && state.editSubMode === 'preview') {
     const target = els.reviewParagraphs.querySelector(`[data-line="${lineNum}"]`);
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -244,6 +246,10 @@ function jumpToLine(lineNum) {
   // Approximate scroll position
   const ratio = Math.max(0, (lineNum - 3) / Math.max(1, lines.length));
   els.editorTextarea.scrollTop = els.editorTextarea.scrollHeight * ratio;
+  if (state.mode === 'edit' && state.editSubMode === 'both') {
+    const target = els.reviewParagraphs.querySelector(`[data-line="${lineNum}"]`);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
 }
 
 // Theme
@@ -783,6 +789,16 @@ async function selectDiffBase(key) {
 }
 
 // View Modes
+function setEditSubMode(subMode) {
+  state.editSubMode = subMode;
+  document.querySelectorAll('.seg-btn[data-submode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.submode === subMode);
+  });
+  if (state.mode === 'edit') {
+    setMode('edit');
+  }
+}
+
 function setMode(mode) {
   state.mode = mode;
 
@@ -792,6 +808,7 @@ function setMode(mode) {
   });
 
   // Hide all mode-specific controls & panes
+  els.editViewControls.classList.add('hidden');
   els.splitFileControls.classList.add('hidden');
   els.diffControls.classList.add('hidden');
   els.verticalControls.classList.add('hidden');
@@ -805,9 +822,16 @@ function setMode(mode) {
   els.panesContainer.className = `panes-container mode-${mode}`;
 
   if (mode === 'edit') {
-    els.paneEditor.classList.remove('hidden');
-  } else if (mode === 'review') {
-    els.paneReview.classList.remove('hidden');
+    els.editViewControls.classList.remove('hidden');
+    document.querySelectorAll('.seg-btn[data-submode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.submode === state.editSubMode);
+    });
+    if (state.editSubMode === 'both' || state.editSubMode === 'editor') {
+      els.paneEditor.classList.remove('hidden');
+    }
+    if (state.editSubMode === 'both' || state.editSubMode === 'preview') {
+      els.paneReview.classList.remove('hidden');
+    }
   } else if (mode === 'split-file') {
     els.splitFileControls.classList.remove('hidden');
     els.paneEditor.classList.remove('hidden');
@@ -830,7 +854,7 @@ function setMode(mode) {
 }
 
 function renderActiveModeView() {
-  if (state.mode === 'review') {
+  if (state.mode === 'edit' && state.editSubMode !== 'editor') {
     renderReviewView();
   } else if (state.mode === 'diff') {
     renderDiffView();
@@ -904,10 +928,61 @@ function renderReviewView() {
 
   const attachLineClick = (el, lineNum, rawText) => {
     el.addEventListener('click', (e) => {
-      if (e.target.closest('a')) return;
+      if (e.target.closest('a') || e.target.closest('.review-line-edit-btn') || e.target.closest('.inline-edit-box')) {
+        return;
+      }
       const sel = window.getSelection()?.toString().trim();
       openCommentModal(lineNum, sel || rawText.trim());
     });
+  };
+
+  const openInlineLineEdit = (targetEl, lineNum) => {
+    if (!state.currentFile) return;
+    const allLines = state.currentFile.content.replace(/\r\n/g, '\n').split('\n');
+    const originalText = allLines[lineNum - 1] ?? '';
+
+    const box = document.createElement('div');
+    box.className = 'inline-edit-box';
+    const ta = document.createElement('textarea');
+    ta.className = 'inline-edit-input';
+    ta.rows = Math.max(2, Math.min(6, Math.ceil(originalText.length / 40)));
+    ta.value = originalText;
+
+    const actions = document.createElement('div');
+    actions.className = 'inline-edit-actions';
+    const btnCancel = document.createElement('button');
+    btnCancel.className = 'small-btn';
+    btnCancel.textContent = 'キャンセル';
+    const btnApply = document.createElement('button');
+    btnApply.className = 'primary-btn';
+    btnApply.textContent = 'この行を反映';
+
+    const applyEdit = () => {
+      const updated = state.currentFile.content.replace(/\r\n/g, '\n').split('\n');
+      updated[lineNum - 1] = ta.value;
+      els.editorTextarea.value = updated.join('\n');
+      onEditorInput();
+      renderReviewView();
+    };
+
+    btnCancel.addEventListener('click', () => renderReviewView());
+    btnApply.addEventListener('click', applyEdit);
+    ta.addEventListener('keydown', (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+        ev.preventDefault();
+        applyEdit();
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        renderReviewView();
+      }
+    });
+
+    actions.appendChild(btnCancel);
+    actions.appendChild(btnApply);
+    box.appendChild(ta);
+    box.appendChild(actions);
+    targetEl.replaceWith(box);
+    ta.focus();
   };
 
   for (let i = 0; i < lines.length; i++) {
@@ -1035,6 +1110,16 @@ function renderReviewView() {
       badge.textContent = `💬 ${count}`;
       div.appendChild(badge);
     }
+
+    const editBtn = document.createElement('button');
+    editBtn.className = 'review-line-edit-btn';
+    editBtn.title = 'この行をその場で編集';
+    editBtn.textContent = '✎';
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openInlineLineEdit(div, lineNum);
+    });
+    div.appendChild(editBtn);
 
     attachLineClick(div, lineNum, text);
     frag.appendChild(div);
@@ -1169,7 +1254,7 @@ async function submitComment() {
   els.commentModal.classList.add('hidden');
   renderComments();
   renderFileTree();
-  if (state.mode === 'review') renderReviewView();
+  if (state.mode === 'edit' && state.editSubMode !== 'editor') renderReviewView();
 
   setStatus('コメントを保存中...');
   try {
@@ -1230,7 +1315,7 @@ function renderComments() {
       c.resolved = !c.resolved;
       renderComments();
       renderFileTree();
-      if (state.mode === 'review') renderReviewView();
+      if (state.mode === 'edit' && state.editSubMode !== 'editor') renderReviewView();
       try {
         await persistComments(`${c.resolved ? 'Resolve' : 'Reopen'} comment ${c.id}`);
       } catch (err) {
@@ -1243,7 +1328,7 @@ function renderComments() {
       state.comments = state.comments.filter((item) => item.id !== c.id);
       renderComments();
       renderFileTree();
-      if (state.mode === 'review') renderReviewView();
+      if (state.mode === 'edit' && state.editSubMode !== 'editor') renderReviewView();
       try {
         await persistComments(`Delete comment ${c.id}`);
         showToast('コメントを削除しました');
@@ -1351,12 +1436,19 @@ function updateStats() {
   }
 }
 
+let previewSyncTimer = null;
+
 function onEditorInput() {
   if (!state.currentFile) return;
   state.currentFile.content = els.editorTextarea.value;
   updateSaveIndicator();
   updateStats();
-  if (state.mode === 'vertical') {
+  if (state.mode === 'edit' && state.editSubMode === 'both') {
+    clearTimeout(previewSyncTimer);
+    previewSyncTimer = setTimeout(() => {
+      renderReviewView();
+    }, 120);
+  } else if (state.mode === 'vertical') {
     renderVerticalView();
   }
 }
@@ -1366,6 +1458,11 @@ function bindEvents() {
   // Mode tabs
   document.querySelectorAll('.mode-tab, .mobile-tab').forEach((btn) => {
     btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+
+  // Edit/Review sub-mode switcher
+  document.querySelectorAll('.seg-btn[data-submode]').forEach((btn) => {
+    btn.addEventListener('click', () => setEditSubMode(btn.dataset.submode));
   });
 
   // Sidebar toggle
@@ -1629,6 +1726,7 @@ async function init() {
     els.sidebar.classList.add('collapsed');
   }
   bindEvents();
+  setMode('edit');
   const configured = loadConfig();
   await connectAndLoad();
   if (!configured) {

@@ -22,8 +22,7 @@
 
       <div class="topbar-center">
         <div class="mode-tabs" role="tablist" aria-label="表示モード">
-          <button class="mode-tab active" data-mode="edit" title="編集モード">編集</button>
-          <button class="mode-tab" data-mode="review" title="閲覧・タップでコメント">閲覧・注釈</button>
+          <button class="mode-tab active" data-mode="edit" title="編集・閲覧・コメント">編集・閲覧</button>
           <button class="mode-tab" data-mode="split-file" title="左右に2ファイル並べて表示">2ファイル</button>
           <button class="mode-tab" data-mode="diff" title="編集前後・履歴の差分比較">差分</button>
           <button class="mode-tab" data-mode="vertical" title="縦書きプレビュー">縦書き</button>
@@ -104,6 +103,14 @@
             <span id="file-status-pill" class="status-pill hidden">未保存</span>
           </div>
           <div class="subheader-controls">
+            <!-- Edit/Review sub-mode switcher -->
+            <div id="edit-view-controls" class="inline-controls">
+              <div class="seg-group" role="group" aria-label="表示切替">
+                <button class="seg-btn" data-submode="both" title="左に編集・右に閲覧を並べて表示">両方</button>
+                <button class="seg-btn" data-submode="editor" title="テキスト編集のみ">編集</button>
+                <button class="seg-btn" data-submode="preview" title="Markdown閲覧・注釈のみ">閲覧</button>
+              </div>
+            </div>
             <!-- Secondary file selector (for split-file mode) -->
             <div id="split-file-controls" class="inline-controls hidden">
               <label for="secondary-file-select">比較ファイル:</label>
@@ -142,7 +149,7 @@
           <!-- Review / Tap-to-Comment Pane -->
           <section id="pane-review" class="pane pane-review hidden">
             <div class="review-hint">
-              💡 段落をタップすると、その箇所にすぐコメントを入れられます。コメント済みの段落は色が付きます。
+              💡 段落をタップでコメント追加、右端の ✎ でその行を直接編集できます。
             </div>
             <div id="review-paragraphs" class="review-paragraphs"></div>
           </section>
@@ -215,8 +222,7 @@
 
     <!-- Mobile Bottom Mode Bar -->
     <nav class="mobile-bottom-bar" aria-label="モバイル表示切替">
-      <button class="mobile-tab active" data-mode="edit">編集</button>
-      <button class="mobile-tab" data-mode="review">注釈</button>
+      <button class="mobile-tab active" data-mode="edit">編集・閲覧</button>
       <button class="mobile-tab" data-mode="split-file">2画面</button>
       <button class="mobile-tab" data-mode="diff">差分</button>
       <button class="mobile-tab" data-mode="vertical">縦書き</button>

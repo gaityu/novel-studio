@@ -517,6 +517,35 @@ html, body {
   color: var(--text-muted);
 }
 
+.seg-group {
+  display: inline-flex;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.seg-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  padding: 3px 9px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.seg-btn:hover {
+  color: var(--text);
+}
+
+.seg-btn.active {
+  background: var(--accent);
+  color: #fff;
+}
+
 .inline-controls select {
   background: var(--bg);
   color: var(--text);
@@ -605,13 +634,68 @@ html, body {
 
 .review-line {
   position: relative;
-  padding: 4px 10px 4px 36px;
+  padding: 4px 36px 4px 36px;
   border-radius: 6px;
   cursor: pointer;
   transition: background 0.12s;
   min-height: 1.8em;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.review-line-edit-btn {
+  position: absolute;
+  right: 6px;
+  top: 4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.review-line:hover .review-line-edit-btn,
+.review-line-edit-btn:focus {
+  opacity: 1;
+}
+
+.review-line-edit-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.inline-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  margin: 4px 0;
+  background: var(--bg-elev);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+
+.inline-edit-input {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 8px 10px;
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.7;
+  resize: vertical;
+}
+
+.inline-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .review-line:hover {
@@ -1251,13 +1335,19 @@ html, body {
     box-shadow: -4px 0 20px rgba(0, 0, 0, 0.4);
   }
 
-  .panes-container.mode-split-file {
+  .panes-container.mode-split-file,
+  .panes-container.mode-edit {
     flex-direction: column;
   }
 
-  .panes-container.mode-split-file .pane + .pane:not(.hidden) {
+  .panes-container.mode-split-file .pane + .pane:not(.hidden),
+  .panes-container.mode-edit .pane + .pane:not(.hidden) {
     border-left: none;
     border-top: 2px solid var(--border);
+  }
+
+  .review-line-edit-btn {
+    opacity: 0.72;
   }
 
   .editor-textarea {
