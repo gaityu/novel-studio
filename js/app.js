@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261215h';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215h';
+import { GitHubClient } from './github.js?v=20261215i';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215i';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215h';
+} from './comments.js?v=20261215i';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -103,6 +103,7 @@ const state = {
   comments: [],
   commentsSha: null,
   commentsDirty: false,
+  editingCommentId: null,
   draftFiles: new Map(), // path -> draft content (unsynced local saves)
   fontSize: 16,
   searchMatches: [],
@@ -1151,6 +1152,14 @@ function renderReviewView() {
       const actions = document.createElement('div');
       actions.className = 'inline-comment-actions';
 
+      const btnEdit = document.createElement('button');
+      btnEdit.className = 'small-btn';
+      btnEdit.textContent = '編集';
+      btnEdit.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openEditCommentModal(c);
+      });
+
       const btnResolve = document.createElement('button');
       btnResolve.className = 'small-btn';
       btnResolve.textContent = '解決';
@@ -1176,6 +1185,7 @@ function renderReviewView() {
         await persistComments();
       });
 
+      actions.appendChild(btnEdit);
       actions.appendChild(btnResolve);
       actions.appendChild(btnDel);
       item.appendChild(textEl);
@@ -1538,6 +1548,14 @@ function renderVerticalView(resetScroll = false) {
       const actions = document.createElement('span');
       actions.className = 'vertical-comment-actions';
 
+      const btnEdit = document.createElement('button');
+      btnEdit.className = 'small-btn';
+      btnEdit.textContent = '編集';
+      btnEdit.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openEditCommentModal(c);
+      });
+
       const btnResolve = document.createElement('button');
       btnResolve.className = 'small-btn';
       btnResolve.textContent = '解決';
@@ -1563,6 +1581,7 @@ function renderVerticalView(resetScroll = false) {
         await persistComments();
       });
 
+      actions.appendChild(btnEdit);
       actions.appendChild(btnResolve);
       actions.appendChild(btnDel);
       note.appendChild(textSpan);
@@ -1597,6 +1616,8 @@ function openCommentModal(lineNum, quote, defaultTab = 'editline') {
     showToast('先にファイルを開いてください', 'error');
     return;
   }
+  state.editingCommentId = null;
+  if (els.btnCommentSubmit) els.btnCommentSubmit.textContent = 'コメントを保存';
   els.commentLineInput.value = String(lineNum);
   els.commentQuotePreview.textContent = quote || `(${lineNum}行目)`;
   els.commentBodyInput.value = '';
@@ -1605,6 +1626,19 @@ function openCommentModal(lineNum, quote, defaultTab = 'editline') {
   }
   els.commentModal.classList.remove('hidden');
   setCommentModalTab(defaultTab);
+}
+
+function openEditCommentModal(comment) {
+  state.editingCommentId = comment.id;
+  if (els.btnCommentSubmit) els.btnCommentSubmit.textContent = 'コメントを更新';
+  els.commentLineInput.value = String(comment.line || 1);
+  els.commentQuotePreview.textContent = comment.quote || `(${comment.line || 1}行目)`;
+  els.commentBodyInput.value = comment.body || '';
+  if (els.lineEditInput && state.currentFile && state.currentFile.path === comment.file) {
+    els.lineEditInput.value = getLineText(state.currentFile.content, comment.line || 1);
+  }
+  els.commentModal.classList.remove('hidden');
+  setCommentModalTab('comment');
 }
 
 function submitLineEditFromModal() {
@@ -1628,20 +1662,29 @@ async function submitComment() {
     showToast('コメント内容を入力してください', 'error');
     return;
   }
-  const line = parseInt(els.commentLineInput.value, 10) || 1;
-  const quote = els.commentQuotePreview.textContent.trim();
 
-  const newComment = {
-    id: generateCommentId(),
-    file: state.currentFile.path,
-    line,
-    quote,
-    body,
-    resolved: false,
-    createdAt: formatTimestamp(),
-  };
+  let toastMsg = 'コメントを下書き保存しました（「GitHub反映」でまとめてPush）';
+  if (state.editingCommentId) {
+    const target = state.comments.find((c) => c.id === state.editingCommentId);
+    if (target) {
+      target.body = body;
+      toastMsg = 'コメントを更新しました（下書き保存済）';
+    }
+    state.editingCommentId = null;
+  } else {
+    const line = parseInt(els.commentLineInput.value, 10) || 1;
+    const quote = els.commentQuotePreview.textContent.trim();
+    state.comments.push({
+      id: generateCommentId(),
+      file: state.currentFile.path,
+      line,
+      quote,
+      body,
+      resolved: false,
+      createdAt: formatTimestamp(),
+    });
+  }
 
-  state.comments.push(newComment);
   els.commentModal.classList.add('hidden');
   renderComments();
   renderFileTree();
@@ -1653,7 +1696,7 @@ async function submitComment() {
   setStatus('コメントを下書き保存しました');
   try {
     await persistComments();
-    showToast('コメントを下書き保存しました（「GitHub反映」でまとめてPush）', 'success');
+    showToast(toastMsg, 'success');
   } catch (err) {
     showToast(`コメント保存エラー: ${err.message}`, 'error');
   }
@@ -1690,10 +1733,15 @@ function renderComments() {
       <div class="comment-card-quote" title="クリックして該当行へ移動">${escapeHtml(c.quote || '(引用なし)')}</div>
       <div class="comment-card-body">${escapeHtml(c.body)}</div>
       <div class="comment-card-actions">
+        <button class="small-btn btn-edit-comment">編集</button>
         <button class="small-btn btn-toggle-resolve">${c.resolved ? '未解決に戻す' : '解決済にする'}</button>
         <button class="small-btn danger-outline btn-delete-comment">削除</button>
       </div>
     `;
+
+    card.querySelector('.btn-edit-comment').addEventListener('click', () => {
+      openEditCommentModal(c);
+    });
 
     card.querySelector('.comment-card-quote').addEventListener('click', async () => {
       if (!state.currentFile || state.currentFile.path !== c.file) {
