@@ -1155,10 +1155,6 @@ html, body {
   transition: background 0.12s;
 }
 
-.vertical-content p.v-blank {
-  width: 1em;
-}
-
 .vertical-content p:hover,
 .vertical-content h1:hover,
 .vertical-content h2:hover,
