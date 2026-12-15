@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261215l';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215l';
+import { GitHubClient } from './github.js?v=20261215m';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215m';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215l';
+} from './comments.js?v=20261215m';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -1655,26 +1655,19 @@ function renderVerticalView(resetScroll = false) {
   }
 
   const frag = document.createDocumentFragment();
-  let consecutiveBlanks = 0;
 
   lines.forEach((line, idx) => {
     const lineNum = idx + 1;
     const lineComments = cardsByEndLine.get(lineNum) || [];
     const isHighlighted = highlightedLines.has(lineNum);
 
-    // Collapse single blank lines used as Markdown/Web-novel paragraph separators;
-    // preserve intentional scene breaks (2+ consecutive blank lines) as 1 blank line
     if (/^\s*$/.test(line)) {
-      consecutiveBlanks++;
-      if (consecutiveBlanks === 2 && lineComments.length === 0) {
-        const blankEl = document.createElement('p');
-        blankEl.className = 'v-blank';
-        blankEl.innerHTML = '&nbsp;';
-        frag.appendChild(blankEl);
-      }
-      if (lineComments.length === 0) return;
-    } else {
-      consecutiveBlanks = 0;
+      const blankEl = document.createElement('p');
+      blankEl.className = `v-blank${isHighlighted ? ' has-comment' : ''}`;
+      blankEl.dataset.line = String(lineNum);
+      blankEl.innerHTML = '&nbsp;';
+      frag.appendChild(blankEl);
+      return;
     }
 
     let tag = 'p';

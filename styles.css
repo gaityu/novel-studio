@@ -1150,6 +1150,7 @@ html, body {
   margin: 0;
   padding: 0;
   text-indent: 0;
+  white-space: pre-wrap;
   cursor: pointer;
   transition: background 0.12s;
 }
