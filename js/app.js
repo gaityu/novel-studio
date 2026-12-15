@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261215k';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215k';
+import { GitHubClient } from './github.js?v=20261215l';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215l';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215k';
+} from './comments.js?v=20261215l';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -180,8 +180,13 @@ const els = {
 
   commentModal: $('comment-modal'),
   commentQuotePreview: $('comment-quote-preview'),
+  commentRangeLabel: $('comment-range-label'),
   commentLineInput: $('comment-line-input'),
+  commentEndLineInput: $('comment-endline-input'),
   commentBodyInput: $('comment-body-input'),
+  selectionCommentBar: $('selection-comment-bar'),
+  selectionCommentMeta: $('selection-comment-meta'),
+  btnSelectionCommentGo: $('btn-selection-comment-go'),
   modalPaneComment: $('modal-pane-comment'),
   modalPaneEditline: $('modal-pane-editline'),
   lineEditInput: $('line-edit-input'),
@@ -231,9 +236,73 @@ function formatDateShort(isoStr) {
   return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function getLineFromOffset(text, offset) {
+  return text.slice(0, Math.max(0, offset)).split('\n').length;
+}
+
 function getCursorLine(textarea) {
-  const pos = textarea.selectionStart || 0;
-  return textarea.value.slice(0, pos).split('\n').length;
+  return getLineFromOffset(textarea.value, textarea.selectionStart || 0);
+}
+
+function formatLineRange(line, endLine) {
+  const s = line || 1;
+  const e = endLine && endLine > s ? endLine : s;
+  return e > s ? `L${s}-L${e}` : `L${s}`;
+}
+
+function trimQuoteForStorage(text) {
+  const cleaned = text.replace(/\r\n/g, '\n').trim();
+  if (cleaned.length <= 240) return cleaned;
+  return `${cleaned.slice(0, 140)} …… ${cleaned.slice(-70)}`;
+}
+
+let pendingSelectionRange = null;
+
+function findLineNumberFromNode(node, rootEl) {
+  let cur = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+  while (cur && cur !== rootEl) {
+    if (cur.dataset && cur.dataset.line) {
+      return parseInt(cur.dataset.line, 10) || null;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function updateFloatingSelectionBar() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !state.currentFile || !isPreviewVisible()) {
+    pendingSelectionRange = null;
+    els.selectionCommentBar?.classList.add('hidden');
+    return;
+  }
+  const text = sel.toString().trim();
+  if (!text) {
+    pendingSelectionRange = null;
+    els.selectionCommentBar?.classList.add('hidden');
+    return;
+  }
+  const root = state.isVertical ? els.verticalContent : els.reviewParagraphs;
+  if (!root || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) {
+    pendingSelectionRange = null;
+    els.selectionCommentBar?.classList.add('hidden');
+    return;
+  }
+  const l1 = findLineNumberFromNode(sel.anchorNode, root);
+  const l2 = findLineNumberFromNode(sel.focusNode, root);
+  if (!l1 && !l2) {
+    pendingSelectionRange = null;
+    els.selectionCommentBar?.classList.add('hidden');
+    return;
+  }
+  const startLine = Math.min(l1 || l2, l2 || l1);
+  const endLine = Math.max(l1 || l2, l2 || l1);
+  pendingSelectionRange = { startLine, endLine, quote: trimQuoteForStorage(text) };
+  if (els.selectionCommentMeta) {
+    const charLen = text.replace(/\s+/g, '').length;
+    els.selectionCommentMeta.textContent = `(${formatLineRange(startLine, endLine)} / ${charLen}文字)`;
+  }
+  els.selectionCommentBar?.classList.remove('hidden');
 }
 
 function getLineText(content, lineNum) {
@@ -1192,10 +1261,15 @@ function renderReviewView() {
   const fileComments = state.comments.filter(
     (c) => c.file === state.currentFile.path && !c.resolved
   );
-  const byLine = new Map();
+  // Track which lines are highlighted (start..end) and where cards attach (at endLine)
+  const highlightedLines = new Set();
+  const cardsByEndLine = new Map();
   for (const c of fileComments) {
-    if (!byLine.has(c.line)) byLine.set(c.line, []);
-    byLine.get(c.line).push(c);
+    const s = c.line || 1;
+    const e = c.endLine && c.endLine >= s ? c.endLine : s;
+    for (let ln = s; ln <= e; ln++) highlightedLines.add(ln);
+    if (!cardsByEndLine.has(e)) cardsByEndLine.set(e, []);
+    cardsByEndLine.get(e).push(c);
   }
 
   const createInlineCommentsEl = (commentsForLine) => {
@@ -1208,7 +1282,9 @@ function renderReviewView() {
 
       const textEl = document.createElement('div');
       textEl.className = 'inline-comment-text';
-      textEl.textContent = `💬 ${c.body}`;
+      const rangeStr = formatLineRange(c.line, c.endLine);
+      const targetLine = c.quote ? `${rangeStr} 「${c.quote.replace(/\n/g, ' ')}」` : rangeStr;
+      textEl.innerHTML = `<div class="inline-comment-target">${escapeHtml(targetLine)}</div><div>💬 ${escapeHtml(c.body)}</div>`;
 
       const actions = document.createElement('div');
       actions.className = 'inline-comment-actions';
@@ -1264,8 +1340,10 @@ function renderReviewView() {
       if (e.target.closest('a') || e.target.closest('.review-line-edit-btn') || e.target.closest('.inline-edit-box')) {
         return;
       }
+      // If user is selecting text (pinpoint sentence or multi-paragraph), let the floating button handle it
       const sel = window.getSelection()?.toString().trim();
-      openCommentModal(lineNum, sel || rawText.trim());
+      if (sel) return;
+      openCommentModal(lineNum, rawText.trim());
     });
   };
 
@@ -1321,7 +1399,8 @@ function renderReviewView() {
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i];
     const lineNum = i + 1;
-    const lineComments = byLine.get(lineNum) || [];
+    const lineComments = cardsByEndLine.get(lineNum) || [];
+    const isHighlighted = highlightedLines.has(lineNum);
     const count = lineComments.length;
 
     // Code fence toggle
@@ -1341,12 +1420,12 @@ function renderReviewView() {
       // Header row
       const thead = document.createElement('thead');
       const hTr = document.createElement('tr');
-      const hComments = byLine.get(lineNum) || [];
+      const hComments = cardsByEndLine.get(lineNum) || [];
       const hCount = hComments.length;
-      if (hCount > 0) {
+      if (highlightedLines.has(lineNum)) {
         hTr.classList.add('has-comment');
-        tableComments.push(...hComments);
       }
+      if (hCount > 0) tableComments.push(...hComments);
       hTr.dataset.line = String(lineNum);
       const headerCells = splitTableCells(text);
       headerCells.forEach((cell, idx) => {
@@ -1368,14 +1447,14 @@ function renderReviewView() {
       while (i < lines.length && isMarkdownTableRow(lines[i])) {
         const rowLineNum = i + 1;
         const rowText = lines[i];
-        const rComments = byLine.get(rowLineNum) || [];
+        const rComments = cardsByEndLine.get(rowLineNum) || [];
         const rCount = rComments.length;
         const tr = document.createElement('tr');
         tr.dataset.line = String(rowLineNum);
-        if (rCount > 0) {
+        if (highlightedLines.has(rowLineNum)) {
           tr.classList.add('has-comment');
-          tableComments.push(...rComments);
         }
+        if (rCount > 0) tableComments.push(...rComments);
         const cells = splitTableCells(rowText);
         cells.forEach((cell, idx) => {
           const td = document.createElement('td');
@@ -1400,7 +1479,7 @@ function renderReviewView() {
     }
 
     const div = document.createElement('div');
-    div.className = `review-line${count > 0 ? ' has-comment' : ''}`;
+    div.className = `review-line${isHighlighted ? ' has-comment' : ''}`;
     div.dataset.line = String(lineNum);
 
     const numSpan = document.createElement('span');
@@ -1565,10 +1644,14 @@ function renderVerticalView(resetScroll = false) {
   const fileComments = state.comments.filter(
     (c) => c.file === state.currentFile.path && !c.resolved
   );
-  const byLine = new Map();
+  const highlightedLines = new Set();
+  const cardsByEndLine = new Map();
   for (const c of fileComments) {
-    if (!byLine.has(c.line)) byLine.set(c.line, []);
-    byLine.get(c.line).push(c);
+    const s = c.line || 1;
+    const e = c.endLine && c.endLine >= s ? c.endLine : s;
+    for (let ln = s; ln <= e; ln++) highlightedLines.add(ln);
+    if (!cardsByEndLine.has(e)) cardsByEndLine.set(e, []);
+    cardsByEndLine.get(e).push(c);
   }
 
   const frag = document.createDocumentFragment();
@@ -1576,7 +1659,8 @@ function renderVerticalView(resetScroll = false) {
 
   lines.forEach((line, idx) => {
     const lineNum = idx + 1;
-    const lineComments = byLine.get(lineNum) || [];
+    const lineComments = cardsByEndLine.get(lineNum) || [];
+    const isHighlighted = highlightedLines.has(lineNum);
 
     // Collapse single blank lines used as Markdown/Web-novel paragraph separators;
     // preserve intentional scene breaks (2+ consecutive blank lines) as 1 blank line
@@ -1610,11 +1694,12 @@ function renderVerticalView(resetScroll = false) {
 
     const el = document.createElement(tag);
     el.dataset.line = String(lineNum);
-    if (lineComments.length > 0) el.classList.add('has-comment');
+    if (isHighlighted) el.classList.add('has-comment');
     el.innerHTML = formatNovelLineHtml(bodyText);
     el.addEventListener('click', () => {
       const sel = window.getSelection()?.toString().trim();
-      openCommentModal(lineNum, sel || line.trim());
+      if (sel) return;
+      openCommentModal(lineNum, line.trim());
     });
     frag.appendChild(el);
 
@@ -1623,7 +1708,8 @@ function renderVerticalView(resetScroll = false) {
       note.className = 'vertical-comment-note';
 
       const textSpan = document.createElement('span');
-      textSpan.textContent = `💬 ${c.body}`;
+      const rangePrefix = c.endLine && c.endLine > c.line ? `[${formatLineRange(c.line, c.endLine)}] ` : '';
+      textSpan.textContent = `💬 ${rangePrefix}${c.body}`;
 
       const actions = document.createElement('span');
       actions.className = 'vertical-comment-actions';
@@ -1691,15 +1777,18 @@ function setCommentModalTab(tab) {
   }, 40);
 }
 
-function openCommentModal(lineNum, quote, defaultTab = 'editline') {
+function openCommentModal(lineNum, quote, defaultTab = 'editline', endLineNum = null) {
   if (!state.currentFile) {
     showToast('先にファイルを開いてください', 'error');
     return;
   }
+  const endL = endLineNum && endLineNum >= lineNum ? endLineNum : lineNum;
   state.editingCommentId = null;
   if (els.btnCommentSubmit) els.btnCommentSubmit.textContent = 'コメントを保存';
   els.commentLineInput.value = String(lineNum);
-  els.commentQuotePreview.textContent = quote || `(${lineNum}行目)`;
+  if (els.commentEndLineInput) els.commentEndLineInput.value = String(endL);
+  if (els.commentRangeLabel) els.commentRangeLabel.textContent = `(${formatLineRange(lineNum, endL)})`;
+  els.commentQuotePreview.textContent = quote || `(${formatLineRange(lineNum, endL)})`;
   els.commentBodyInput.value = '';
   if (els.lineEditInput) {
     els.lineEditInput.value = getLineText(state.currentFile.content, lineNum);
@@ -1709,13 +1798,17 @@ function openCommentModal(lineNum, quote, defaultTab = 'editline') {
 }
 
 function openEditCommentModal(comment) {
+  const startL = comment.line || 1;
+  const endL = comment.endLine && comment.endLine >= startL ? comment.endLine : startL;
   state.editingCommentId = comment.id;
   if (els.btnCommentSubmit) els.btnCommentSubmit.textContent = 'コメントを更新';
-  els.commentLineInput.value = String(comment.line || 1);
-  els.commentQuotePreview.textContent = comment.quote || `(${comment.line || 1}行目)`;
+  els.commentLineInput.value = String(startL);
+  if (els.commentEndLineInput) els.commentEndLineInput.value = String(endL);
+  if (els.commentRangeLabel) els.commentRangeLabel.textContent = `(${formatLineRange(startL, endL)})`;
+  els.commentQuotePreview.textContent = comment.quote || `(${formatLineRange(startL, endL)})`;
   els.commentBodyInput.value = comment.body || '';
   if (els.lineEditInput && state.currentFile && state.currentFile.path === comment.file) {
-    els.lineEditInput.value = getLineText(state.currentFile.content, comment.line || 1);
+    els.lineEditInput.value = getLineText(state.currentFile.content, startL);
   }
   els.commentModal.classList.remove('hidden');
   setCommentModalTab('comment');
@@ -1753,11 +1846,13 @@ async function submitComment() {
     state.editingCommentId = null;
   } else {
     const line = parseInt(els.commentLineInput.value, 10) || 1;
+    const endLine = parseInt(els.commentEndLineInput?.value, 10) || line;
     const quote = els.commentQuotePreview.textContent.trim();
     state.comments.push({
       id: generateCommentId(),
       file: state.currentFile.path,
       line,
+      endLine: endLine >= line ? endLine : line,
       quote,
       body,
       resolved: false,
@@ -1807,7 +1902,7 @@ function renderComments() {
     card.className = `comment-card${c.resolved ? ' resolved' : ''}`;
     card.innerHTML = `
       <div class="comment-card-meta">
-        <span>${escapeHtml(c.file)} : L${c.line}</span>
+        <span>${escapeHtml(c.file)} : ${formatLineRange(c.line, c.endLine)}</span>
         <span>${escapeHtml(c.createdAt)}</span>
       </div>
       <div class="comment-card-quote" title="クリックして該当行へ移動">${escapeHtml(c.quote || '(引用なし)')}</div>
@@ -2122,15 +2217,35 @@ function bindEvents() {
     document.documentElement.style.setProperty('--editor-font-size', `${state.fontSize}px`);
   });
 
-  // Comment button (auto-quotes selection or cursor line)
+  // Comment button (auto-quotes selection or cursor line, supporting multi-line ranges)
   $('btn-add-comment-selection').addEventListener('click', () => {
     if (!state.currentFile) return;
+    if (pendingSelectionRange) {
+      const { startLine, endLine, quote } = pendingSelectionRange;
+      window.getSelection()?.removeAllRanges();
+      els.selectionCommentBar?.classList.add('hidden');
+      pendingSelectionRange = null;
+      openCommentModal(startLine, quote, 'comment', endLine);
+      return;
+    }
     const start = els.editorTextarea.selectionStart;
     const end = els.editorTextarea.selectionEnd;
-    const lineNum = getCursorLine(els.editorTextarea);
-    const selectedText = start !== end ? els.editorTextarea.value.slice(start, end).trim() : '';
-    const quote = selectedText || getLineText(els.editorTextarea.value, lineNum).trim();
-    openCommentModal(lineNum, quote, 'comment');
+    const startLine = getLineFromOffset(els.editorTextarea.value, start);
+    const endLine = start !== end ? getLineFromOffset(els.editorTextarea.value, Math.max(start, end - 1)) : startLine;
+    const selectedText = start !== end ? trimQuoteForStorage(els.editorTextarea.value.slice(start, end)) : '';
+    const quote = selectedText || getLineText(els.editorTextarea.value, startLine).trim();
+    openCommentModal(startLine, quote, 'comment', endLine);
+  });
+
+  // Floating selection comment button (for pinpoint sentence or multi-paragraph selection in preview/vertical)
+  document.addEventListener('selectionchange', updateFloatingSelectionBar);
+  els.btnSelectionCommentGo?.addEventListener('click', () => {
+    if (!pendingSelectionRange) return;
+    const { startLine, endLine, quote } = pendingSelectionRange;
+    window.getSelection()?.removeAllRanges();
+    els.selectionCommentBar?.classList.add('hidden');
+    pendingSelectionRange = null;
+    openCommentModal(startLine, quote, 'comment', endLine);
   });
 
   // Comment / Line Edit modal

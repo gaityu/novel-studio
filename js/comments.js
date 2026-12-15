@@ -34,7 +34,9 @@ export function serializeCommentsMarkdown(comments) {
     const list = byFile.get(file).slice().sort((a, b) => (a.line || 0) - (b.line || 0));
     for (const c of list) {
       const status = c.resolved ? 'resolved' : 'open';
-      const lineStr = c.line ? `L${c.line}` : 'L1';
+      const startL = c.line || 1;
+      const endL = c.endLine && c.endLine > startL ? c.endLine : null;
+      const lineStr = endL ? `L${startL}-L${endL}` : `L${startL}`;
       lines.push(`### [${status}] ${lineStr} | ${c.createdAt || ''} <!-- id:${c.id} -->`);
       if (c.quote) {
         for (const qLine of c.quote.replace(/\r\n/g, '\n').split('\n')) {
@@ -79,16 +81,19 @@ export function parseCommentsMarkdown(mdText) {
     }
 
     const headerMatch = rawLine.match(
-      /^###\s+\[(open|resolved)\]\s+L(\d+)\s*\|\s*([^<]*?)\s*(?:<!--\s*id:([^\s>]+)\s*-->)?\s*$/
+      /^###\s+\[(open|resolved)\]\s+L(\d+)(?:-L(\d+))?\s*\|\s*([^<]*?)\s*(?:<!--\s*id:([^\s>]+)\s*-->)?\s*$/
     );
     if (headerMatch && currentFile) {
       flush();
+      const startL = parseInt(headerMatch[2], 10) || 1;
+      const endL = headerMatch[3] ? parseInt(headerMatch[3], 10) : startL;
       current = {
-        id: headerMatch[4] || generateCommentId(),
+        id: headerMatch[5] || generateCommentId(),
         file: currentFile,
         resolved: headerMatch[1] === 'resolved',
-        line: parseInt(headerMatch[2], 10) || 1,
-        createdAt: headerMatch[3].trim(),
+        line: startL,
+        endLine: endL >= startL ? endL : startL,
+        createdAt: headerMatch[4].trim(),
         quote: '',
         body: '',
       };
@@ -132,9 +137,10 @@ export function buildAiPrompt(comments, filterFile = null) {
   for (const [file, list] of byFile.entries()) {
     lines.push(`【ファイル: ${file}】`);
     for (const c of list.sort((a, b) => a.line - b.line)) {
-      lines.push(`- ${c.line}行目付近`);
+      const rangeLabel = c.endLine && c.endLine > c.line ? `${c.line}〜${c.endLine}行目` : `${c.line}行目付近`;
+      lines.push(`- ${rangeLabel}`);
       if (c.quote) {
-        lines.push(`  対象文: 「${c.quote.replace(/\n/g, ' ')}」`);
+        lines.push(`  対象文: 「${c.quote.replace(/\n/g, ' / ')}」`);
       }
       lines.push(`  修正指示: ${c.body}`);
     }
