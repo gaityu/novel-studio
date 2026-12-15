@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261215m';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215m';
+import { GitHubClient } from './github.js?v=20261215o';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215o';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215m';
+} from './comments.js?v=20261215o';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';

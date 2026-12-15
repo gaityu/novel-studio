@@ -36,7 +36,12 @@ export class GitHubClient {
   }
 
   async request(endpoint, options = {}) {
-    const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
+    let url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
+    const method = (options.method || 'GET').toUpperCase();
+    if (method === 'GET') {
+      const sep = url.includes('?') ? '&' : '?';
+      url = `${url}${sep}_ts=${Date.now()}`;
+    }
     const headers = {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
@@ -131,72 +136,92 @@ export class GitHubClient {
   }
 
   /**
-   * Commit multiple files in a single clean Git commit using Git Data API
+   * Commit multiple files in a single clean Git commit using Git Data API,
+   * with automatic fallback to Contents API if Git Data API fails.
    * files: Array<{ path: string, content: string }>
    */
   async commitFiles(files, message) {
     if (!files || files.length === 0) return null;
+    const commitMsg = message || `Update ${files.length} file(s)`;
 
-    // 1. Get latest commit on branch
-    const refData = await this.request(`/git/ref/heads/${encodeURIComponent(this.branch)}`);
-    const latestCommitSha = refData.object.sha;
-    const latestCommit = await this.request(`/git/commits/${latestCommitSha}`);
-    const baseTreeSha = latestCommit.tree.sha;
+    try {
+      // 1. Get latest commit on branch (always fresh via _ts cache buster)
+      const refData = await this.request(`/git/ref/heads/${encodeURIComponent(this.branch)}`);
+      const latestCommitSha = refData.object.sha;
+      const latestCommit = await this.request(`/git/commits/${latestCommitSha}`);
+      const baseTreeSha = latestCommit.tree.sha;
 
-    // 2. Create blobs for each file
-    const treeItems = [];
-    for (const f of files) {
-      const blob = await this.request('/git/blobs', {
+      // 2. Create blobs for each file
+      const treeItems = [];
+      for (const f of files) {
+        const blob = await this.request('/git/blobs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: utf8ToBase64(f.content),
+            encoding: 'base64',
+          }),
+        });
+        treeItems.push({
+          path: f.path,
+          mode: '100644',
+          type: 'blob',
+          sha: blob.sha,
+        });
+      }
+
+      // 3. Create new tree
+      const newTree = await this.request('/git/trees', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          content: utf8ToBase64(f.content),
-          encoding: 'base64',
+          base_tree: baseTreeSha,
+          tree: treeItems,
         }),
       });
-      treeItems.push({
-        path: f.path,
-        mode: '100644',
-        type: 'blob',
-        sha: blob.sha,
+
+      // 4. Create single commit
+      const newCommit = await this.request('/git/commits', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: commitMsg,
+          tree: newTree.sha,
+          parents: [latestCommitSha],
+        }),
       });
+
+      // 5. Update branch reference
+      await this.request(`/git/refs/heads/${encodeURIComponent(this.branch)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sha: newCommit.sha,
+          force: false,
+        }),
+      });
+
+      return {
+        commitSha: newCommit.sha,
+        treeItems,
+      };
+    } catch (gitDataErr) {
+      // Fallback to standard Contents API (fetches latest SHA per file)
+      console.warn('Git Data API failed, falling back to Contents API:', gitDataErr);
+      let lastCommitSha = null;
+      for (const f of files) {
+        let currentSha = null;
+        try {
+          const existing = await this.getFile(f.path);
+          currentSha = existing.sha;
+        } catch (err) {
+          if (err.status !== 404) throw err;
+        }
+        const res = await this.saveFile(f.path, f.content, commitMsg, currentSha);
+        lastCommitSha = res.commitSha;
+      }
+      return { commitSha: lastCommitSha, fallback: true };
     }
-
-    // 3. Create new tree
-    const newTree = await this.request('/git/trees', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        base_tree: baseTreeSha,
-        tree: treeItems,
-      }),
-    });
-
-    // 4. Create single commit
-    const newCommit = await this.request('/git/commits', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message: message || `Update ${files.length} file(s)`,
-        tree: newTree.sha,
-        parents: [latestCommitSha],
-      }),
-    });
-
-    // 5. Update branch reference
-    await this.request(`/git/refs/heads/${encodeURIComponent(this.branch)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sha: newCommit.sha,
-        force: false,
-      }),
-    });
-
-    return {
-      commitSha: newCommit.sha,
-      treeItems,
-    };
   }
 
   /**
