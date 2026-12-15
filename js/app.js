@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261215j';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215j';
+import { GitHubClient } from './github.js?v=20261215k';
+import { buildDiff, escapeHtml } from './diff.js?v=20261215k';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215j';
+} from './comments.js?v=20261215k';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -1572,13 +1572,32 @@ function renderVerticalView(resetScroll = false) {
   }
 
   const frag = document.createDocumentFragment();
+  let consecutiveBlanks = 0;
+
   lines.forEach((line, idx) => {
     const lineNum = idx + 1;
     const lineComments = byLine.get(lineNum) || [];
 
+    // Collapse single blank lines used as Markdown/Web-novel paragraph separators;
+    // preserve intentional scene breaks (2+ consecutive blank lines) as 1 blank line
+    if (/^\s*$/.test(line)) {
+      consecutiveBlanks++;
+      if (consecutiveBlanks === 2 && lineComments.length === 0) {
+        const blankEl = document.createElement('p');
+        blankEl.className = 'v-blank';
+        blankEl.innerHTML = '&nbsp;';
+        frag.appendChild(blankEl);
+      }
+      if (lineComments.length === 0) return;
+    } else {
+      consecutiveBlanks = 0;
+    }
+
     let tag = 'p';
     let bodyText = line;
-    if (line.startsWith('### ')) {
+    if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(line)) {
+      bodyText = '　　　＊　　　＊　　　＊';
+    } else if (line.startsWith('### ')) {
       tag = 'h3';
       bodyText = line.slice(4);
     } else if (line.startsWith('## ')) {

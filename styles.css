@@ -1106,25 +1106,31 @@ html, body {
 }
 
 .vertical-content {
-  font-family: var(--font-novel);
+  font-family: "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", "Noto Serif JP", serif;
   font-size: calc(var(--editor-font-size) + 1px);
-  line-height: 1.7;
+  line-height: 1.75;
   letter-spacing: 0.02em;
+  text-align: justify;
+  text-justify: inter-ideograph;
   line-break: strict;
   word-break: normal;
   hanging-punctuation: allow-end;
   font-feature-settings: "vpal" 0;
   height: 100%;
-  padding: 8px 20px;
+  max-height: 42em;
+  padding: 0 20px;
 }
 
 .vertical-content p {
   margin: 0;
-  padding: 2px 3px;
+  padding: 0;
   text-indent: 0;
-  border-radius: 4px;
   cursor: pointer;
   transition: background 0.12s;
+}
+
+.vertical-content p.v-blank {
+  width: 1em;
 }
 
 .vertical-content p:hover,
@@ -1136,7 +1142,7 @@ html, body {
 
 .vertical-content .has-comment {
   background: var(--comment-hl);
-  border-top: 3px solid var(--comment-hl-border);
+  box-shadow: inset 0 3px 0 0 var(--comment-hl-border);
 }
 
 .vertical-comment-note {
