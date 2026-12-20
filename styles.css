@@ -1155,6 +1155,10 @@ html, body {
   transition: background 0.12s;
 }
 
+.vertical-content p.v-blank {
+  min-height: 100%;
+}
+
 .vertical-content p:hover,
 .vertical-content h1:hover,
 .vertical-content h2:hover,
@@ -1164,7 +1168,119 @@ html, body {
 
 .vertical-content .has-comment {
   background: var(--comment-hl);
-  box-shadow: inset 0 3px 0 0 var(--comment-hl-border);
+  box-shadow: inset -3px 0 0 0 var(--comment-hl-border);
+}
+
+/* Revision Bookmark (どこまで推敲したか) */
+.bookmark-jump-btn {
+  background: rgba(76, 195, 138, 0.16);
+  color: var(--success);
+  border: 1px solid var(--success);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bookmark-jump-btn:hover {
+  background: var(--success);
+  color: #111;
+}
+
+.bookmark-set-btn {
+  color: var(--success);
+  border-color: var(--success);
+}
+
+.bookmark-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 10px 36px;
+  color: var(--success);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.bookmark-divider::before,
+.bookmark-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--success);
+  opacity: 0.6;
+}
+
+.vertical-bookmark-line {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 4px;
+  padding: 8px 2px;
+  border-left: 2px dashed var(--success);
+  color: var(--success);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  min-height: 100%;
+}
+
+/* Comment Stamps */
+.stamp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stamp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.stamp-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stamp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.stamp-chip:hover {
+  border-color: var(--accent);
+  background: var(--bg-active);
+}
+
+.stamp-chip-del {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 0 0 2px;
+  line-height: 1;
+}
+
+.stamp-chip-del:hover {
+  color: var(--danger);
 }
 
 .vertical-comment-note {

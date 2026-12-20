@@ -1,17 +1,30 @@
-import { GitHubClient } from './github.js?v=20261215o';
-import { buildDiff, escapeHtml } from './diff.js?v=20261215o';
+import { GitHubClient } from './github.js?v=20261220a';
+import { buildDiff, escapeHtml } from './diff.js?v=20261220a';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261215o';
+} from './comments.js?v=20261220a';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
 const STORAGE_KEY_DRAFTS_PREFIX = 'novel_studio_drafts_v1:';
 const STORAGE_KEY_LAST_STATE_PREFIX = 'novel_studio_last_state_v1:';
+const STORAGE_KEY_BOOKMARKS_PREFIX = 'novel_studio_bookmarks_v1:';
+const STORAGE_KEY_STAMPS = 'novel_studio_stamps_v1';
+
+const DEFAULT_STAMPS = [
+  '描写を足す',
+  '削る・簡潔に',
+  '心理描写を深める',
+  'テンポを上げる',
+  '口調・キャラブレ確認',
+  '表現が不自然',
+  '前後と整合性確認',
+  '情景・空気感を足す',
+];
 
 const DEMO_FILES = {
   'chapters/01_prologue.md': `# 第一話　雨上がりの駅舎
@@ -125,6 +138,7 @@ const els = {
   fileTree: $('file-tree'),
   currentFilePath: $('current-file-path'),
   fileStatusPill: $('file-status-pill'),
+  btnJumpBookmark: $('btn-jump-bookmark'),
   unsavedDot: $('unsaved-dot'),
   btnSave: $('btn-save'),
   btnSaveLabel: $('btn-save-label'),
@@ -192,6 +206,10 @@ const els = {
   lineEditInput: $('line-edit-input'),
   btnCommentSubmit: $('btn-comment-submit'),
   btnLineEditSubmit: $('btn-line-edit-submit'),
+  btnLineDelete: $('btn-line-delete'),
+  btnSetBookmark: $('btn-set-bookmark'),
+  commentStamps: $('comment-stamps'),
+  btnAddStamp: $('btn-add-stamp'),
 
   commitModal: $('commit-modal'),
   commitMessageInput: $('commit-message-input'),
@@ -271,7 +289,7 @@ function findLineNumberFromNode(node, rootEl) {
 
 function updateFloatingSelectionBar() {
   const sel = window.getSelection();
-  if (!sel || sel.isCollapsed || !state.currentFile || !isPreviewVisible()) {
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !state.currentFile || !isPreviewVisible()) {
     pendingSelectionRange = null;
     els.selectionCommentBar?.classList.add('hidden');
     return;
@@ -283,26 +301,154 @@ function updateFloatingSelectionBar() {
     return;
   }
   const root = state.isVertical ? els.verticalContent : els.reviewParagraphs;
-  if (!root || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) {
+  const range = sel.getRangeAt(0);
+  if (!root || !root.contains(range.commonAncestorContainer)) {
     pendingSelectionRange = null;
     els.selectionCommentBar?.classList.add('hidden');
     return;
   }
-  const l1 = findLineNumberFromNode(sel.anchorNode, root);
-  const l2 = findLineNumberFromNode(sel.focusNode, root);
-  if (!l1 && !l2) {
-    pendingSelectionRange = null;
-    els.selectionCommentBar?.classList.add('hidden');
-    return;
+
+  // Collect all [data-line] elements intersecting the selection range for 100% accurate multi-paragraph bounds
+  let minLine = Infinity;
+  let maxLine = -Infinity;
+  root.querySelectorAll('[data-line]').forEach((el) => {
+    try {
+      if (range.intersectsNode(el)) {
+        const ln = parseInt(el.dataset.line, 10);
+        if (!Number.isNaN(ln)) {
+          if (ln < minLine) minLine = ln;
+          if (ln > maxLine) maxLine = ln;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  });
+
+  if (minLine === Infinity) {
+    const l1 = findLineNumberFromNode(sel.anchorNode, root);
+    const l2 = findLineNumberFromNode(sel.focusNode, root);
+    if (!l1 && !l2) {
+      pendingSelectionRange = null;
+      els.selectionCommentBar?.classList.add('hidden');
+      return;
+    }
+    minLine = Math.min(l1 || l2, l2 || l1);
+    maxLine = Math.max(l1 || l2, l2 || l1);
   }
-  const startLine = Math.min(l1 || l2, l2 || l1);
-  const endLine = Math.max(l1 || l2, l2 || l1);
-  pendingSelectionRange = { startLine, endLine, quote: trimQuoteForStorage(text) };
+
+  pendingSelectionRange = { startLine: minLine, endLine: maxLine, quote: trimQuoteForStorage(text) };
   if (els.selectionCommentMeta) {
     const charLen = text.replace(/\s+/g, '').length;
-    els.selectionCommentMeta.textContent = `(${formatLineRange(startLine, endLine)} / ${charLen}文字)`;
+    els.selectionCommentMeta.textContent = `(${formatLineRange(minLine, maxLine)} / ${charLen}文字)`;
   }
   els.selectionCommentBar?.classList.remove('hidden');
+}
+
+// Revision Bookmarks (per repo + file, stored in localStorage)
+function getBookmarkStorageKey() {
+  if (state.isDemo) return `${STORAGE_KEY_BOOKMARKS_PREFIX}demo`;
+  return `${STORAGE_KEY_BOOKMARKS_PREFIX}${state.config.owner}/${state.config.repo}/${state.config.branch}`;
+}
+
+function loadBookmarksMap() {
+  try {
+    const raw = localStorage.getItem(getBookmarkStorageKey());
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveBookmarksMap(map) {
+  try {
+    localStorage.setItem(getBookmarkStorageKey(), JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+function getCurrentBookmarkLine() {
+  if (!state.currentFile) return null;
+  const map = loadBookmarksMap();
+  const ln = map[state.currentFile.path];
+  return typeof ln === 'number' && ln >= 1 ? ln : null;
+}
+
+function setCurrentBookmarkLine(lineNum) {
+  if (!state.currentFile) return;
+  const map = loadBookmarksMap();
+  if (lineNum === null) {
+    delete map[state.currentFile.path];
+  } else {
+    map[state.currentFile.path] = lineNum;
+  }
+  saveBookmarksMap(map);
+  updateBookmarkJumpButton();
+}
+
+function updateBookmarkJumpButton() {
+  if (!els.btnJumpBookmark) return;
+  const bm = getCurrentBookmarkLine();
+  if (bm) {
+    els.btnJumpBookmark.textContent = `🔖 L${bm}へ`;
+    els.btnJumpBookmark.classList.remove('hidden');
+  } else {
+    els.btnJumpBookmark.classList.add('hidden');
+  }
+}
+
+// Comment Stamps (customizable quick comment chips)
+function loadStamps() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_STAMPS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return [...DEFAULT_STAMPS];
+}
+
+function saveStamps(stamps) {
+  try {
+    localStorage.setItem(STORAGE_KEY_STAMPS, JSON.stringify(stamps));
+  } catch {
+    // ignore
+  }
+}
+
+function renderStamps() {
+  if (!els.commentStamps) return;
+  const stamps = loadStamps();
+  els.commentStamps.innerHTML = '';
+  stamps.forEach((label, idx) => {
+    const chip = document.createElement('span');
+    chip.className = 'stamp-chip';
+    chip.textContent = label;
+    chip.addEventListener('click', () => {
+      const cur = els.commentBodyInput.value;
+      els.commentBodyInput.value = cur ? `${cur}${cur.endsWith('\n') ? '' : '、'}${label}` : label;
+      els.commentBodyInput.focus();
+    });
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'stamp-chip-del';
+    del.title = 'このスタンプを削除';
+    del.textContent = '×';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = loadStamps().filter((_, i) => i !== idx);
+      saveStamps(next);
+      renderStamps();
+    });
+
+    chip.appendChild(del);
+    els.commentStamps.appendChild(chip);
+  });
 }
 
 function getLineText(content, lineNum) {
@@ -823,6 +969,7 @@ async function openFile(path) {
     els.currentFilePath.textContent = path;
     els.editorTextarea.value = content;
     updateSaveIndicator();
+    updateBookmarkJumpButton();
     updateStats();
     renderFileTree();
     renderComments();
@@ -1168,6 +1315,7 @@ function renderMarkdownReadOnly(container, content) {
   }
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const frag = document.createDocumentFragment();
+  const bookmarkLine = getCurrentBookmarkLine();
   let inCodeFence = false;
 
   for (let i = 0; i < lines.length; i++) {
@@ -1333,6 +1481,7 @@ function renderReviewView() {
   };
 
   const frag = document.createDocumentFragment();
+  const bookmarkLine = getCurrentBookmarkLine();
   let inCodeFence = false;
 
   const attachLineClick = (el, lineNum, rawText) => {
@@ -1361,6 +1510,9 @@ function renderReviewView() {
 
     const actions = document.createElement('div');
     actions.className = 'inline-edit-actions';
+    const btnDelLine = document.createElement('button');
+    btnDelLine.className = 'small-btn danger-outline';
+    btnDelLine.textContent = 'この行を削除';
     const btnCancel = document.createElement('button');
     btnCancel.className = 'small-btn';
     btnCancel.textContent = 'キャンセル';
@@ -1376,6 +1528,7 @@ function renderReviewView() {
       renderReviewView();
     };
 
+    btnDelLine.addEventListener('click', () => deleteLineAt(lineNum));
     btnCancel.addEventListener('click', () => renderReviewView());
     btnApply.addEventListener('click', applyEdit);
     ta.addEventListener('keydown', (ev) => {
@@ -1388,6 +1541,7 @@ function renderReviewView() {
       }
     });
 
+    actions.appendChild(btnDelLine);
     actions.appendChild(btnCancel);
     actions.appendChild(btnApply);
     box.appendChild(ta);
@@ -1549,6 +1703,12 @@ function renderReviewView() {
     frag.appendChild(div);
     const inlineCommentsEl = createInlineCommentsEl(lineComments);
     if (inlineCommentsEl) frag.appendChild(inlineCommentsEl);
+    if (bookmarkLine === lineNum) {
+      const bmDiv = document.createElement('div');
+      bmDiv.className = 'bookmark-divider';
+      bmDiv.textContent = `🔖 ここまで推敲済 (L${lineNum})`;
+      frag.appendChild(bmDiv);
+    }
   }
 
   els.reviewParagraphs.innerHTML = '';
@@ -1655,40 +1815,42 @@ function renderVerticalView(resetScroll = false) {
   }
 
   const frag = document.createDocumentFragment();
+  const bookmarkLine = getCurrentBookmarkLine();
 
   lines.forEach((line, idx) => {
     const lineNum = idx + 1;
     const lineComments = cardsByEndLine.get(lineNum) || [];
     const isHighlighted = highlightedLines.has(lineNum);
+    const isBlank = /^\s*$/.test(line);
 
-    if (/^\s*$/.test(line)) {
-      const blankEl = document.createElement('p');
-      blankEl.className = `v-blank${isHighlighted ? ' has-comment' : ''}`;
-      blankEl.dataset.line = String(lineNum);
-      blankEl.innerHTML = '&nbsp;';
-      frag.appendChild(blankEl);
-      return;
+    let el;
+    if (isBlank) {
+      el = document.createElement('p');
+      el.className = `v-blank${isHighlighted ? ' has-comment' : ''}`;
+      el.dataset.line = String(lineNum);
+      el.innerHTML = '&nbsp;';
+    } else {
+      let tag = 'p';
+      let bodyText = line;
+      if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(line)) {
+        bodyText = '　　　＊　　　＊　　　＊';
+      } else if (line.startsWith('### ')) {
+        tag = 'h3';
+        bodyText = line.slice(4);
+      } else if (line.startsWith('## ')) {
+        tag = 'h2';
+        bodyText = line.slice(3);
+      } else if (line.startsWith('# ')) {
+        tag = 'h1';
+        bodyText = line.slice(2);
+      }
+
+      el = document.createElement(tag);
+      el.dataset.line = String(lineNum);
+      if (isHighlighted) el.classList.add('has-comment');
+      el.innerHTML = formatNovelLineHtml(bodyText);
     }
 
-    let tag = 'p';
-    let bodyText = line;
-    if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(line)) {
-      bodyText = '　　　＊　　　＊　　　＊';
-    } else if (line.startsWith('### ')) {
-      tag = 'h3';
-      bodyText = line.slice(4);
-    } else if (line.startsWith('## ')) {
-      tag = 'h2';
-      bodyText = line.slice(3);
-    } else if (line.startsWith('# ')) {
-      tag = 'h1';
-      bodyText = line.slice(2);
-    }
-
-    const el = document.createElement(tag);
-    el.dataset.line = String(lineNum);
-    if (isHighlighted) el.classList.add('has-comment');
-    el.innerHTML = formatNovelLineHtml(bodyText);
     el.addEventListener('click', () => {
       const sel = window.getSelection()?.toString().trim();
       if (sel) return;
@@ -1747,6 +1909,13 @@ function renderVerticalView(resetScroll = false) {
       note.appendChild(actions);
       frag.appendChild(note);
     }
+
+    if (bookmarkLine === lineNum) {
+      const bmEl = document.createElement('div');
+      bmEl.className = 'vertical-bookmark-line';
+      bmEl.textContent = `🔖 ここまで推敲済 (L${lineNum})`;
+      frag.appendChild(bmEl);
+    }
   });
 
   els.verticalContent.innerHTML = '';
@@ -1764,10 +1933,21 @@ function setCommentModalTab(tab) {
   els.modalPaneEditline?.classList.toggle('hidden', !isEdit);
   els.btnCommentSubmit?.classList.toggle('hidden', isEdit);
   els.btnLineEditSubmit?.classList.toggle('hidden', !isEdit);
+  els.btnLineDelete?.classList.toggle('hidden', !isEdit);
+  if (!isEdit) {
+    renderStamps();
+  }
   setTimeout(() => {
     if (isEdit) els.lineEditInput?.focus();
     else els.commentBodyInput?.focus();
   }, 40);
+}
+
+function updateModalBookmarkButton(lineNum) {
+  if (!els.btnSetBookmark) return;
+  const currentBm = getCurrentBookmarkLine();
+  els.btnSetBookmark.textContent =
+    currentBm === lineNum ? '🔖 しおりを解除' : '🔖 ここまで推敲済';
 }
 
 function openCommentModal(lineNum, quote, defaultTab = 'editline', endLineNum = null) {
@@ -1786,8 +1966,56 @@ function openCommentModal(lineNum, quote, defaultTab = 'editline', endLineNum = 
   if (els.lineEditInput) {
     els.lineEditInput.value = getLineText(state.currentFile.content, lineNum);
   }
+  updateModalBookmarkButton(lineNum);
   els.commentModal.classList.remove('hidden');
   setCommentModalTab(defaultTab);
+}
+
+function deleteLineAt(lineNum) {
+  if (!state.currentFile) return;
+  const lines = state.currentFile.content.replace(/\r\n/g, '\n').split('\n');
+  if (lines.length <= 1) {
+    lines[0] = '';
+  } else {
+    lines.splice(lineNum - 1, 1);
+  }
+  els.editorTextarea.value = lines.join('\n');
+  onEditorInput();
+
+  // Adjust comment line numbers below deleted line
+  let commentsShifted = false;
+  for (const c of state.comments) {
+    if (c.file !== state.currentFile.path) continue;
+    if (c.line > lineNum) {
+      c.line--;
+      commentsShifted = true;
+    }
+    if (c.endLine && c.endLine > lineNum) {
+      c.endLine--;
+      commentsShifted = true;
+    } else if (c.endLine && c.endLine < c.line) {
+      c.endLine = c.line;
+    }
+  }
+  if (commentsShifted) {
+    persistComments();
+    renderComments();
+  }
+
+  // Adjust bookmark line if needed
+  const bm = getCurrentBookmarkLine();
+  if (bm && bm > lineNum) {
+    setCurrentBookmarkLine(bm - 1);
+  } else if (bm === lineNum) {
+    setCurrentBookmarkLine(Math.max(1, lineNum - 1));
+  }
+
+  els.commentModal.classList.add('hidden');
+  if (isPreviewVisible()) {
+    if (state.isVertical) renderVerticalView(false);
+    else renderReviewView();
+  }
+  showToast(`L${lineNum} を削除しました（下書き自動保存済）`, 'success');
 }
 
 function openEditCommentModal(comment) {
@@ -2249,6 +2477,40 @@ function bindEvents() {
   $('btn-comment-cancel').addEventListener('click', () => els.commentModal.classList.add('hidden'));
   $('btn-comment-submit').addEventListener('click', submitComment);
   els.btnLineEditSubmit?.addEventListener('click', submitLineEditFromModal);
+  els.btnLineDelete?.addEventListener('click', () => {
+    const lineNum = parseInt(els.commentLineInput.value, 10) || 1;
+    deleteLineAt(lineNum);
+  });
+  els.btnSetBookmark?.addEventListener('click', () => {
+    const lineNum = parseInt(els.commentLineInput.value, 10) || 1;
+    const currentBm = getCurrentBookmarkLine();
+    if (currentBm === lineNum) {
+      setCurrentBookmarkLine(null);
+      showToast('推敲しおりを解除しました');
+    } else {
+      setCurrentBookmarkLine(lineNum);
+      showToast(`L${lineNum} に「ここまで推敲済」しおりを挟みました`, 'success');
+    }
+    els.commentModal.classList.add('hidden');
+    if (isPreviewVisible()) {
+      if (state.isVertical) renderVerticalView(false);
+      else renderReviewView();
+    }
+  });
+  els.btnJumpBookmark?.addEventListener('click', () => {
+    const bm = getCurrentBookmarkLine();
+    if (bm) jumpToLine(bm);
+  });
+  els.btnAddStamp?.addEventListener('click', () => {
+    const label = prompt('よく使うコメントスタンプを追加してください（例：比喩を足す）');
+    if (!label || !label.trim()) return;
+    const stamps = loadStamps();
+    if (!stamps.includes(label.trim())) {
+      stamps.push(label.trim());
+      saveStamps(stamps);
+      renderStamps();
+    }
+  });
   els.lineEditInput?.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
