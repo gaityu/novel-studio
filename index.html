@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>Novel Studio — GitHub 小説エディタ</title>
-  <link rel="stylesheet" href="styles.css?v=20261220a" />
+  <link rel="stylesheet" href="styles.css?v=20261220b" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -96,6 +96,7 @@
           <div class="current-file-info">
             <span id="current-file-path" class="file-path">ファイルを選択してください</span>
             <span id="file-status-pill" class="status-pill hidden">下書き保存済(未Push)</span>
+            <button id="btn-sections" class="section-jump-btn hidden" title="セクション一覧・推敲済チェック">📑 セクション</button>
             <button id="btn-jump-bookmark" class="bookmark-jump-btn hidden" title="推敲しおりの位置へ移動">🔖 続きへ</button>
           </div>
           <div class="subheader-controls">
@@ -282,6 +283,23 @@
     </div>
   </div>
 
+  <!-- Sections Progress / TOC Modal -->
+  <div id="sections-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="sections-modal-title">セクション推敲進捗</h3>
+        <button id="btn-sections-modal-close" class="icon-btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="sections-list" class="sections-list"></div>
+      </div>
+      <div class="modal-footer space-between">
+        <button id="btn-sections-clear" class="small-btn danger-outline" type="button">チェックをすべて解除</button>
+        <button id="btn-sections-done" class="secondary-btn" type="button">閉じる</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Save / Commit Modal -->
   <div id="commit-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
@@ -371,6 +389,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="js/app.js?v=20261220a"></script>
+  <script type="module" src="js/app.js?v=20261220b"></script>
 </body>
 </html>

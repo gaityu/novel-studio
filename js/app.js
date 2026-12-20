@@ -1,18 +1,19 @@
-import { GitHubClient } from './github.js?v=20261220a';
-import { buildDiff, escapeHtml } from './diff.js?v=20261220a';
+import { GitHubClient } from './github.js?v=20261220b';
+import { buildDiff, escapeHtml } from './diff.js?v=20261220b';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261220a';
+} from './comments.js?v=20261220b';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
 const STORAGE_KEY_DRAFTS_PREFIX = 'novel_studio_drafts_v1:';
 const STORAGE_KEY_LAST_STATE_PREFIX = 'novel_studio_last_state_v1:';
 const STORAGE_KEY_BOOKMARKS_PREFIX = 'novel_studio_bookmarks_v1:';
+const STORAGE_KEY_SECTIONS_PREFIX = 'novel_studio_sections_v1:';
 const STORAGE_KEY_STAMPS = 'novel_studio_stamps_v1';
 
 const DEFAULT_STAMPS = [
@@ -138,7 +139,11 @@ const els = {
   fileTree: $('file-tree'),
   currentFilePath: $('current-file-path'),
   fileStatusPill: $('file-status-pill'),
+  btnSections: $('btn-sections'),
   btnJumpBookmark: $('btn-jump-bookmark'),
+  sectionsModal: $('sections-modal'),
+  sectionsModalTitle: $('sections-modal-title'),
+  sectionsList: $('sections-list'),
   unsavedDot: $('unsaved-dot'),
   btnSave: $('btn-save'),
   btnSaveLabel: $('btn-save-label'),
@@ -395,6 +400,152 @@ function updateBookmarkJumpButton() {
     els.btnJumpBookmark.classList.remove('hidden');
   } else {
     els.btnJumpBookmark.classList.add('hidden');
+  }
+}
+
+// Section Progress (heading-level checkboxes for non-linear revision)
+function getSectionsStorageKey() {
+  if (state.isDemo) return `${STORAGE_KEY_SECTIONS_PREFIX}demo`;
+  return `${STORAGE_KEY_SECTIONS_PREFIX}${state.config.owner}/${state.config.repo}/${state.config.branch}`;
+}
+
+function loadAllCheckedSections() {
+  try {
+    const raw = localStorage.getItem(getSectionsStorageKey());
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveAllCheckedSections(map) {
+  try {
+    localStorage.setItem(getSectionsStorageKey(), JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+function getCheckedSectionsSetForCurrentFile() {
+  if (!state.currentFile) return new Set();
+  const all = loadAllCheckedSections();
+  const arr = all[state.currentFile.path];
+  return new Set(Array.isArray(arr) ? arr : []);
+}
+
+function setCheckedSectionsForCurrentFile(set) {
+  if (!state.currentFile) return;
+  const all = loadAllCheckedSections();
+  if (set.size === 0) {
+    delete all[state.currentFile.path];
+  } else {
+    all[state.currentFile.path] = Array.from(set);
+  }
+  saveAllCheckedSections(all);
+  updateSectionsButton();
+}
+
+function parseSectionsFromContent(content) {
+  if (!content) return [];
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const sections = [];
+  let inFence = false;
+  const seenCount = new Map();
+  lines.forEach((raw, idx) => {
+    if (/^\s*```/.test(raw)) {
+      inFence = !inFence;
+      return;
+    }
+    if (inFence) return;
+    const m = raw.match(/^(#{1,4})\s+(.+?)\s*$/);
+    if (!m) return;
+    const level = m[1].length;
+    const title = m[2].trim();
+    const occ = (seenCount.get(title) || 0) + 1;
+    seenCount.set(title, occ);
+    sections.push({
+      line: idx + 1,
+      level,
+      title,
+      key: `${level}:${title}#${occ}`,
+    });
+  });
+  return sections;
+}
+
+function updateSectionsButton() {
+  if (!els.btnSections) return;
+  if (!state.currentFile) {
+    els.btnSections.classList.add('hidden');
+    return;
+  }
+  const sections = parseSectionsFromContent(state.currentFile.content);
+  if (sections.length === 0) {
+    els.btnSections.classList.add('hidden');
+    return;
+  }
+  const checked = getCheckedSectionsSetForCurrentFile();
+  const doneCount = sections.filter((s) => checked.has(s.key)).length;
+  els.btnSections.textContent = `📑 ${doneCount}/${sections.length}済`;
+  els.btnSections.classList.remove('hidden');
+}
+
+function renderSectionsModal() {
+  if (!state.currentFile || !els.sectionsList) return;
+  const sections = parseSectionsFromContent(state.currentFile.content);
+  const checked = getCheckedSectionsSetForCurrentFile();
+  const doneCount = sections.filter((s) => checked.has(s.key)).length;
+
+  if (els.sectionsModalTitle) {
+    els.sectionsModalTitle.textContent = `セクション推敲進捗 (${doneCount}/${sections.length}済)`;
+  }
+
+  els.sectionsList.innerHTML = '';
+  if (sections.length === 0) {
+    els.sectionsList.innerHTML = '<div class="empty-state">見出し（# / ## / ###）が見つかりません</div>';
+    return;
+  }
+
+  for (const s of sections) {
+    const isDone = checked.has(s.key);
+    const row = document.createElement('div');
+    row.className = `section-item${isDone ? ' done' : ''}`;
+    if (s.level > 1) {
+      row.style.marginLeft = `${(s.level - 1) * 12}px`;
+    }
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = isDone;
+    cb.addEventListener('change', () => {
+      const next = getCheckedSectionsSetForCurrentFile();
+      if (cb.checked) next.add(s.key);
+      else next.delete(s.key);
+      setCheckedSectionsForCurrentFile(next);
+      renderSectionsModal();
+      if (isPreviewVisible()) {
+        if (state.isVertical) renderVerticalView(false);
+        else renderReviewView();
+      }
+    });
+
+    const titleEl = document.createElement('span');
+    titleEl.className = 'section-item-title';
+    titleEl.textContent = s.title;
+    titleEl.title = `クリックで L${s.line} へ移動`;
+    titleEl.addEventListener('click', () => {
+      els.sectionsModal?.classList.add('hidden');
+      jumpToLine(s.line);
+    });
+
+    const lineEl = document.createElement('span');
+    lineEl.className = 'section-item-line';
+    lineEl.textContent = `L${s.line}`;
+
+    row.appendChild(cb);
+    row.appendChild(titleEl);
+    row.appendChild(lineEl);
+    els.sectionsList.appendChild(row);
   }
 }
 
@@ -969,6 +1120,7 @@ async function openFile(path) {
     els.currentFilePath.textContent = path;
     els.editorTextarea.value = content;
     updateSaveIndicator();
+    updateSectionsButton();
     updateBookmarkJumpButton();
     updateStats();
     renderFileTree();
@@ -1315,7 +1467,6 @@ function renderMarkdownReadOnly(container, content) {
   }
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const frag = document.createDocumentFragment();
-  const bookmarkLine = getCurrentBookmarkLine();
   let inCodeFence = false;
 
   for (let i = 0; i < lines.length; i++) {
@@ -1482,6 +1633,11 @@ function renderReviewView() {
 
   const frag = document.createDocumentFragment();
   const bookmarkLine = getCurrentBookmarkLine();
+  const checkedSections = getCheckedSectionsSetForCurrentFile();
+  const sectionLineToDone = new Map();
+  for (const s of parseSectionsFromContent(state.currentFile.content)) {
+    if (checkedSections.has(s.key)) sectionLineToDone.set(s.line, true);
+  }
   let inCodeFence = false;
 
   const attachLineClick = (el, lineNum, rawText) => {
@@ -1656,7 +1812,9 @@ function renderReviewView() {
       const m = text.match(/^(#{1,4})\s+(.+)$/);
       div.classList.add(`review-md-h${m[1].length}`);
       const contentSpan = document.createElement('span');
-      contentSpan.innerHTML = renderInlineMarkdown(m[2]);
+      contentSpan.innerHTML =
+        renderInlineMarkdown(m[2]) +
+        (sectionLineToDone.has(lineNum) ? '<span class="heading-done-badge">✓ 済</span>' : '');
       div.appendChild(contentSpan);
     } else if (/^\s*>\s?(.*)$/.test(text)) {
       const m = text.match(/^\s*>\s?(.*)$/);
@@ -1816,6 +1974,11 @@ function renderVerticalView(resetScroll = false) {
 
   const frag = document.createDocumentFragment();
   const bookmarkLine = getCurrentBookmarkLine();
+  const checkedSections = getCheckedSectionsSetForCurrentFile();
+  const sectionLineToDone = new Map();
+  for (const s of parseSectionsFromContent(state.currentFile.content)) {
+    if (checkedSections.has(s.key)) sectionLineToDone.set(s.line, true);
+  }
 
   lines.forEach((line, idx) => {
     const lineNum = idx + 1;
@@ -1848,7 +2011,9 @@ function renderVerticalView(resetScroll = false) {
       el = document.createElement(tag);
       el.dataset.line = String(lineNum);
       if (isHighlighted) el.classList.add('has-comment');
-      el.innerHTML = formatNovelLineHtml(bodyText);
+      el.innerHTML =
+        formatNovelLineHtml(bodyText) +
+        (sectionLineToDone.has(lineNum) ? '<span class="heading-done-badge">✓</span>' : '');
     }
 
     el.addEventListener('click', () => {
@@ -2501,6 +2666,21 @@ function bindEvents() {
     const bm = getCurrentBookmarkLine();
     if (bm) jumpToLine(bm);
   });
+  els.btnSections?.addEventListener('click', () => {
+    renderSectionsModal();
+    els.sectionsModal?.classList.remove('hidden');
+  });
+  $('btn-sections-modal-close')?.addEventListener('click', () => els.sectionsModal?.classList.add('hidden'));
+  $('btn-sections-done')?.addEventListener('click', () => els.sectionsModal?.classList.add('hidden'));
+  $('btn-sections-clear')?.addEventListener('click', () => {
+    if (!confirm('このファイルのセクション推敲済チェックをすべて解除しますか？')) return;
+    setCheckedSectionsForCurrentFile(new Set());
+    renderSectionsModal();
+    if (isPreviewVisible()) {
+      if (state.isVertical) renderVerticalView(false);
+      else renderReviewView();
+    }
+  });
   els.btnAddStamp?.addEventListener('click', () => {
     const label = prompt('よく使うコメントスタンプを追加してください（例：比喩を足す）');
     if (!label || !label.trim()) return;
@@ -2694,6 +2874,7 @@ function bindEvents() {
         els.btnExitZen.classList.add('hidden');
       }
       els.commentModal.classList.add('hidden');
+      els.sectionsModal?.classList.add('hidden');
       els.commitModal.classList.add('hidden');
       els.newfileModal.classList.add('hidden');
       els.settingsModal.classList.add('hidden');
