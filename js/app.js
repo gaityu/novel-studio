@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261220b';
-import { buildDiff, escapeHtml } from './diff.js?v=20261220b';
+import { GitHubClient } from './github.js?v=20261220c';
+import { buildDiff, escapeHtml } from './diff.js?v=20261220c';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261220b';
+} from './comments.js?v=20261220c';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -115,6 +115,10 @@ const state = {
   diffBaseKey: 'saved', // 'saved' or commit sha
   diffBaseContent: '',
   diffLayout: window.innerWidth <= 820 ? 'unified' : 'side-by-side',
+  diffOnlyChanges: false,
+  diffShowComments: true,
+  diffHunkCount: 0,
+  diffHunkCursor: -1,
   comments: [],
   commentsSha: null,
   commentsDirty: false,
@@ -167,6 +171,11 @@ const els = {
   splitFileControls: $('split-file-controls'),
   diffControls: $('diff-controls'),
   diffBaseSelect: $('diff-base-select'),
+  btnDiffOnlyChanges: $('btn-diff-only-changes'),
+  btnDiffShowComments: $('btn-diff-show-comments'),
+  btnDiffPrev: $('btn-diff-prev'),
+  btnDiffNext: $('btn-diff-next'),
+  diffHunkPos: $('diff-hunk-pos'),
   btnDiffLayout: $('btn-diff-layout'),
   btnRestoreBase: $('btn-restore-base'),
   diffSummary: $('diff-summary'),
@@ -1873,7 +1882,39 @@ function renderReviewView() {
   els.reviewParagraphs.appendChild(frag);
 }
 
-// Diff View
+// Diff View (with change-only filter, hunk navigation, and inline comments including resolved)
+function buildDiffCommentHtml(commentsForRow) {
+  if (!commentsForRow || commentsForRow.length === 0) return '';
+  return commentsForRow
+    .map((c) => {
+      const statusBadge = c.resolved
+        ? '<span class="diff-comment-badge-resolved">[解決済]</span>'
+        : '<span class="diff-comment-badge-open">[未解決]</span>';
+      const rangeStr = formatLineRange(c.line, c.endLine);
+      const quoteStr = c.quote ? ` 「${escapeHtml(c.quote.replace(/\n/g, ' '))}」` : '';
+      return `<div class="diff-comment-box${c.resolved ? ' resolved' : ''}">
+        <div class="diff-comment-meta">${statusBadge} ${escapeHtml(rangeStr)}${quoteStr}</div>
+        <div>💬 ${escapeHtml(c.body)}</div>
+      </div>`;
+    })
+    .join('');
+}
+
+function jumpToDiffHunk(index) {
+  if (state.diffHunkCount <= 0) return;
+  const n = state.diffHunkCount;
+  state.diffHunkCursor = ((index % n) + n) % n;
+  if (els.diffHunkPos) {
+    els.diffHunkPos.textContent = `${state.diffHunkCursor + 1}/${n}`;
+  }
+  els.diffView.querySelectorAll('.diff-hunk-active').forEach((el) => el.classList.remove('diff-hunk-active'));
+  const target = els.diffView.querySelector(`[data-hunk-idx="${state.diffHunkCursor}"]`);
+  if (target) {
+    target.classList.add('diff-hunk-active');
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
 function renderDiffView() {
   if (!state.currentFile) {
     els.diffSummary.textContent = '';
@@ -1886,16 +1927,95 @@ function renderDiffView() {
   const { rows, added, deleted } = buildDiff(baseText, currentText);
 
   els.btnDiffLayout.textContent = state.diffLayout === 'side-by-side' ? '左右並列' : '縦並び(統合)';
+  els.btnDiffOnlyChanges?.classList.toggle('active', state.diffOnlyChanges);
+  els.btnDiffShowComments?.classList.toggle('active', state.diffShowComments);
+
+  // Map ALL comments for this file (both open & resolved) to their target line
+  const commentsByLine = new Map();
+  if (state.diffShowComments) {
+    const fileComments = state.comments.filter((c) => c.file === state.currentFile.path);
+    for (const c of fileComments) {
+      const targetLn = c.endLine && c.endLine >= c.line ? c.endLine : c.line || 1;
+      if (!commentsByLine.has(targetLn)) commentsByLine.set(targetLn, []);
+      commentsByLine.get(targetLn).push(c);
+    }
+  }
+
+  // Identify hunks (contiguous changed blocks)
+  const hunkStartAtRow = new Map();
+  let hunkCount = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const isChanged = rows[i].type !== 'equal';
+    const prevChanged = i > 0 && rows[i - 1].type !== 'equal';
+    if (isChanged && !prevChanged) {
+      hunkStartAtRow.set(i, hunkCount++);
+    }
+  }
+  state.diffHunkCount = hunkCount;
+  state.diffHunkCursor = hunkCount > 0 ? 0 : -1;
+  if (els.diffHunkPos) {
+    els.diffHunkPos.textContent = hunkCount > 0 ? `0/${hunkCount}` : '0/0';
+  }
+
+  const totalCommentsForFile = state.comments.filter((c) => c.file === state.currentFile.path).length;
   els.diffSummary.innerHTML = `
     <span>変更概要:</span>
     <span class="diff-stat-add">+${added} 行</span>
     <span class="diff-stat-del">-${deleted} 行</span>
+    <span>(${hunkCount}箇所)</span>
+    ${totalCommentsForFile > 0 ? `<span>· 💬 ${totalCommentsForFile}件</span>` : ''}
     ${added === 0 && deleted === 0 ? '<span>（差分はありません）</span>' : ''}
   `;
 
+  // Determine which rows to show when diffOnlyChanges is enabled (context = 2 lines)
+  const visibleMask = new Array(rows.length).fill(true);
+  if (state.diffOnlyChanges && (hunkCount > 0 || commentsByLine.size > 0)) {
+    visibleMask.fill(false);
+    const context = 2;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const hasComment =
+        (r.newLn && commentsByLine.has(r.newLn)) || (r.oldLn && commentsByLine.has(r.oldLn));
+      if (r.type !== 'equal' || hasComment) {
+        for (let k = Math.max(0, i - context); k <= Math.min(rows.length - 1, i + context); k++) {
+          visibleMask[k] = true;
+        }
+      }
+    }
+  }
+
+  const shownCommentIds = new Set();
+  const pickRowComments = (r) => {
+    if (!state.diffShowComments) return [];
+    const found = [];
+    const tryLn = (ln) => {
+      if (!ln || !commentsByLine.has(ln)) return;
+      for (const c of commentsByLine.get(ln)) {
+        if (!shownCommentIds.has(c.id)) {
+          shownCommentIds.add(c.id);
+          found.push(c);
+        }
+      }
+    };
+    tryLn(r.newLn);
+    tryLn(r.oldLn);
+    return found;
+  };
+
   if (state.diffLayout === 'side-by-side') {
     let html = '<table class="diff-table"><tbody>';
-    for (const r of rows) {
+    let skipped = 0;
+    for (let i = 0; i < rows.length; i++) {
+      if (!visibleMask[i]) {
+        skipped++;
+        continue;
+      }
+      if (skipped > 0) {
+        html += `<tr class="diff-sep-row"><td colspan="4">・・・ ${skipped} 行省略 ・・・</td></tr>`;
+        skipped = 0;
+      }
+      const r = rows[i];
+      const hunkAttr = hunkStartAtRow.has(i) ? ` data-hunk-idx="${hunkStartAtRow.get(i)}"` : '';
       const oldClass =
         r.type === 'delete' || r.type === 'change'
           ? 'diff-cell-del'
@@ -1908,28 +2028,53 @@ function renderDiffView() {
           : r.type === 'delete'
             ? 'diff-cell-empty'
             : '';
-      html += `<tr>
+      html += `<tr${hunkAttr}>
         <td class="diff-ln ${oldClass}">${r.oldLn ?? ''}</td>
         <td class="${oldClass}">${r.oldHtml || '&nbsp;'}</td>
         <td class="diff-ln ${newClass}">${r.newLn ?? ''}</td>
         <td class="${newClass}">${r.newHtml || '&nbsp;'}</td>
       </tr>`;
+      const rowComments = pickRowComments(r);
+      if (rowComments.length > 0) {
+        html += `<tr class="diff-comment-row"><td colspan="4">${buildDiffCommentHtml(rowComments)}</td></tr>`;
+      }
+    }
+    if (skipped > 0) {
+      html += `<tr class="diff-sep-row"><td colspan="4">・・・ ${skipped} 行省略 ・・・</td></tr>`;
     }
     html += '</tbody></table>';
     els.diffView.innerHTML = html;
   } else {
     let html = '';
-    for (const r of rows) {
+    let skipped = 0;
+    for (let i = 0; i < rows.length; i++) {
+      if (!visibleMask[i]) {
+        skipped++;
+        continue;
+      }
+      if (skipped > 0) {
+        html += `<div class="diff-sep-unified">・・・ ${skipped} 行省略 ・・・</div>`;
+        skipped = 0;
+      }
+      const r = rows[i];
+      const hunkAttr = hunkStartAtRow.has(i) ? ` data-hunk-idx="${hunkStartAtRow.get(i)}"` : '';
       if (r.type === 'equal') {
-        html += `<div class="diff-unified-row"><span class="diff-unified-sign"> </span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row"${hunkAttr}><span class="diff-unified-sign"> </span><span>${r.newHtml || '&nbsp;'}</span></div>`;
       } else if (r.type === 'delete') {
-        html += `<div class="diff-unified-row diff-cell-del"><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-cell-del"${hunkAttr}><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
       } else if (r.type === 'insert') {
-        html += `<div class="diff-unified-row diff-cell-add"><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-cell-add"${hunkAttr}><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
       } else {
-        html += `<div class="diff-unified-row diff-cell-del"><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-cell-del"${hunkAttr}><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
         html += `<div class="diff-unified-row diff-cell-add"><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
       }
+      const rowComments = pickRowComments(r);
+      if (rowComments.length > 0) {
+        html += `<div style="padding:4px 8px;">${buildDiffCommentHtml(rowComments)}</div>`;
+      }
+    }
+    if (skipped > 0) {
+      html += `<div class="diff-sep-unified">・・・ ${skipped} 行省略 ・・・</div>`;
     }
     els.diffView.innerHTML = html;
   }
@@ -2532,6 +2677,22 @@ function bindEvents() {
 
   // Diff controls
   els.diffBaseSelect.addEventListener('change', (e) => selectDiffBase(e.target.value));
+  els.btnDiffOnlyChanges?.addEventListener('click', () => {
+    state.diffOnlyChanges = !state.diffOnlyChanges;
+    renderDiffView();
+  });
+  els.btnDiffShowComments?.addEventListener('click', () => {
+    state.diffShowComments = !state.diffShowComments;
+    renderDiffView();
+  });
+  els.btnDiffPrev?.addEventListener('click', () => {
+    const nextIdx = state.diffHunkCursor <= 0 ? state.diffHunkCount - 1 : state.diffHunkCursor - 1;
+    jumpToDiffHunk(nextIdx);
+  });
+  els.btnDiffNext?.addEventListener('click', () => {
+    const nextIdx = state.diffHunkCursor < 0 ? 0 : state.diffHunkCursor + 1;
+    jumpToDiffHunk(nextIdx);
+  });
   els.btnDiffLayout.addEventListener('click', () => {
     state.diffLayout = state.diffLayout === 'side-by-side' ? 'unified' : 'side-by-side';
     renderDiffView();
@@ -2577,10 +2738,16 @@ function bindEvents() {
     }
     updateLayout();
   });
-  els.btnDiffToggle?.addEventListener('click', () => {
+  els.btnDiffToggle?.addEventListener('click', async () => {
     state.diffEnabled = !state.diffEnabled;
     if (state.diffEnabled) {
       state.splitEnabled = false;
+      // When there are no local drafts, auto-select the previous commit so AI edits diff immediately
+      if (!hasUnsavedChanges() && state.diffBaseKey === 'saved' && state.commits.length >= 2) {
+        updateLayout();
+        await selectDiffBase(state.commits[1].sha);
+        return;
+      }
     }
     updateLayout();
   });

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>Novel Studio — GitHub 小説エディタ</title>
-  <link rel="stylesheet" href="styles.css?v=20261220b" />
+  <link rel="stylesheet" href="styles.css?v=20261220c" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -129,6 +129,11 @@
               <select id="diff-base-select">
                 <option value="saved">最後に保存した内容（編集中との差分）</option>
               </select>
+              <button id="btn-diff-only-changes" class="toggle-btn" title="変更箇所とその前後のみ表示">変更のみ</button>
+              <button id="btn-diff-show-comments" class="toggle-btn active" title="コメント（解決済含む）を差分上に表示">💬表示</button>
+              <button id="btn-diff-prev" class="small-btn" title="前の変更箇所へ">↑</button>
+              <span id="diff-hunk-pos" class="diff-hunk-pos">0/0</span>
+              <button id="btn-diff-next" class="small-btn" title="次の変更箇所へ">↓</button>
               <button id="btn-diff-layout" class="small-btn" title="並列/統合切替">左右並列</button>
               <button id="btn-restore-base" class="small-btn danger-outline hidden" title="この過去バージョンを復元">この版を復元</button>
             </div>
@@ -389,6 +394,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="js/app.js?v=20261220b"></script>
+  <script type="module" src="js/app.js?v=20261220c"></script>
 </body>
 </html>
