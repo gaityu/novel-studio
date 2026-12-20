@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261220d';
-import { buildDiff, escapeHtml } from './diff.js?v=20261220d';
+import { GitHubClient } from './github.js?v=20261220e';
+import { buildDiff, escapeHtml } from './diff.js?v=20261220e';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261220d';
+} from './comments.js?v=20261220e';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -2005,9 +2005,26 @@ function renderDiffView() {
     els.diffHunkPos.textContent = hunkCount > 0 ? `0/${hunkCount}` : '0/0';
   }
 
+  const baseCommitObj =
+    state.diffBaseKey === 'saved'
+      ? null
+      : state.commits.find((c) => c.sha === state.diffBaseKey) || null;
+  const oldLabel =
+    state.diffBaseKey === 'saved'
+      ? '最後に保存した内容（GitHub最新）'
+      : baseCommitObj
+        ? `${baseCommitObj.shortSha} (${formatDateShort(baseCommitObj.date)}) ${baseCommitObj.message}`
+        : state.diffBaseKey.slice(0, 7);
+  const latestCommitObj = state.commits[0] || null;
+  const newLabel = hasUnsavedChanges()
+    ? '現在の編集内容（未Push下書き）'
+    : latestCommitObj
+      ? `最新: ${latestCommitObj.shortSha} (${formatDateShort(latestCommitObj.date)}) ${latestCommitObj.message}`
+      : '現在のファイル内容';
+
   const totalCommentsForFile = fileComments.length;
   els.diffSummary.innerHTML = `
-    <span>変更概要:</span>
+    <span class="diff-compare-pill">旧: ${escapeHtml(oldLabel)} → 新: ${escapeHtml(newLabel)}</span>
     <span class="diff-stat-add">+${added} 行</span>
     <span class="diff-stat-del">-${deleted} 行</span>
     <span>(${hunkCount}箇所)</span>
@@ -2042,7 +2059,12 @@ function renderDiffView() {
       : '';
 
   if (state.diffLayout === 'side-by-side') {
-    let html = unplacedBannerHtml + '<table class="diff-table"><tbody>';
+    let html =
+      unplacedBannerHtml +
+      `<table class="diff-table"><thead><tr>
+        <th colspan="2" class="diff-th-old" title="${escapeHtml(oldLabel)}">修正前: ${escapeHtml(oldLabel)}</th>
+        <th colspan="2" class="diff-th-new" title="${escapeHtml(newLabel)}">修正後: ${escapeHtml(newLabel)}</th>
+      </tr></thead><tbody>`;
     let skipped = 0;
     for (let i = 0; i < rows.length; i++) {
       if (!visibleMask[i]) {

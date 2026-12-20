@@ -1060,6 +1060,40 @@ html, body {
   table-layout: fixed;
 }
 
+.diff-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  text-align: left;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  border-bottom: 2px solid var(--border);
+  background: var(--bg-elev);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-th-old {
+  color: var(--danger);
+  border-left: 3px solid var(--danger);
+}
+
+.diff-th-new {
+  color: var(--success);
+  border-left: 3px solid var(--success);
+}
+
+.diff-compare-pill {
+  font-size: 11px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 7px;
+}
+
 .diff-table td {
   vertical-align: top;
   padding: 3px 8px;
