@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261220c';
-import { buildDiff, escapeHtml } from './diff.js?v=20261220c';
+import { GitHubClient } from './github.js?v=20261220d';
+import { buildDiff, escapeHtml } from './diff.js?v=20261220d';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261220c';
+} from './comments.js?v=20261220d';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -851,8 +851,10 @@ async function pullLatest() {
   setStatus('GitHubから最新を取得中...');
   try {
     state.files = await state.client.listFiles();
-    if (!state.commentsDirty) {
+    if (!state.commentsDirty || confirm('GitHub上の最新コメント（REVIEW_COMMENTS.md）も再取得しますか？（ローカルの未Pushコメント下書きは上書きされます）')) {
+      state.commentsDirty = false;
       await loadCommentsFromRepo();
+      saveDraftsToStorage();
     }
     renderFileTree();
     renderSecondaryFileOptions();
@@ -1924,20 +1926,66 @@ function renderDiffView() {
 
   const baseText = state.diffBaseKey === 'saved' ? state.currentFile.savedContent : state.diffBaseContent;
   const currentText = state.currentFile.content;
+  const oldLinesRaw = baseText.replace(/\r\n/g, '\n').split('\n');
+  const newLinesRaw = currentText.replace(/\r\n/g, '\n').split('\n');
   const { rows, added, deleted } = buildDiff(baseText, currentText);
 
   els.btnDiffLayout.textContent = state.diffLayout === 'side-by-side' ? '左右並列' : '縦並び(統合)';
   els.btnDiffOnlyChanges?.classList.toggle('active', state.diffOnlyChanges);
   els.btnDiffShowComments?.classList.toggle('active', state.diffShowComments);
 
-  // Map ALL comments for this file (both open & resolved) to their target line
-  const commentsByLine = new Map();
-  if (state.diffShowComments) {
-    const fileComments = state.comments.filter((c) => c.file === state.currentFile.path);
+  // Map ALL comments for this file (both open & resolved) to exact diff row indices
+  // Priority: 1) Quote text match in old/new text, 2) oldLn / newLn match, 3) fallback banner at top
+  const fileComments = state.comments.filter((c) => c.file === state.currentFile.path);
+  const commentsByRowIdx = new Map();
+  const unplacedComments = [];
+
+  if (state.diffShowComments && fileComments.length > 0) {
+    const addAtRow = (rowIdx, c) => {
+      if (!commentsByRowIdx.has(rowIdx)) commentsByRowIdx.set(rowIdx, []);
+      commentsByRowIdx.get(rowIdx).push(c);
+    };
+
     for (const c of fileComments) {
-      const targetLn = c.endLine && c.endLine >= c.line ? c.endLine : c.line || 1;
-      if (!commentsByLine.has(targetLn)) commentsByLine.set(targetLn, []);
-      commentsByLine.get(targetLn).push(c);
+      let placedRow = -1;
+      const quoteKey = (c.quote || '').replace(/\r\n/g, '\n').split('\n')[0].trim().slice(0, 24);
+      if (quoteKey.length >= 3) {
+        // Search in old (pre-edit) lines first, then new lines
+        for (let i = 0; i < rows.length; i++) {
+          const r = rows[i];
+          const oldTxt = r.oldLn ? (oldLinesRaw[r.oldLn - 1] || '') : '';
+          if (oldTxt.includes(quoteKey)) {
+            placedRow = i;
+            break;
+          }
+        }
+        if (placedRow < 0) {
+          for (let i = 0; i < rows.length; i++) {
+            const r = rows[i];
+            const newTxt = r.newLn ? (newLinesRaw[r.newLn - 1] || '') : '';
+            if (newTxt.includes(quoteKey)) {
+              placedRow = i;
+              break;
+            }
+          }
+        }
+      }
+
+      if (placedRow < 0) {
+        const targetLn = c.endLine && c.endLine >= c.line ? c.endLine : c.line || 1;
+        for (let i = 0; i < rows.length; i++) {
+          if (rows[i].oldLn === targetLn || rows[i].newLn === targetLn) {
+            placedRow = i;
+            break;
+          }
+        }
+      }
+
+      if (placedRow >= 0) {
+        addAtRow(placedRow, c);
+      } else {
+        unplacedComments.push(c);
+      }
     }
   }
 
@@ -1957,26 +2005,30 @@ function renderDiffView() {
     els.diffHunkPos.textContent = hunkCount > 0 ? `0/${hunkCount}` : '0/0';
   }
 
-  const totalCommentsForFile = state.comments.filter((c) => c.file === state.currentFile.path).length;
+  const totalCommentsForFile = fileComments.length;
   els.diffSummary.innerHTML = `
     <span>変更概要:</span>
     <span class="diff-stat-add">+${added} 行</span>
     <span class="diff-stat-del">-${deleted} 行</span>
     <span>(${hunkCount}箇所)</span>
-    ${totalCommentsForFile > 0 ? `<span>· 💬 ${totalCommentsForFile}件</span>` : ''}
+    ${totalCommentsForFile > 0 ? `<button id="btn-diff-jump-comment" class="small-btn" type="button">💬 ${totalCommentsForFile}件へ</button>` : ''}
     ${added === 0 && deleted === 0 ? '<span>（差分はありません）</span>' : ''}
   `;
+  const jumpCommentBtn = $('btn-diff-jump-comment');
+  if (jumpCommentBtn) {
+    jumpCommentBtn.addEventListener('click', () => {
+      const firstBox = els.diffView.querySelector('.diff-comment-box');
+      if (firstBox) firstBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
 
   // Determine which rows to show when diffOnlyChanges is enabled (context = 2 lines)
   const visibleMask = new Array(rows.length).fill(true);
-  if (state.diffOnlyChanges && (hunkCount > 0 || commentsByLine.size > 0)) {
+  if (state.diffOnlyChanges && (hunkCount > 0 || commentsByRowIdx.size > 0)) {
     visibleMask.fill(false);
     const context = 2;
     for (let i = 0; i < rows.length; i++) {
-      const r = rows[i];
-      const hasComment =
-        (r.newLn && commentsByLine.has(r.newLn)) || (r.oldLn && commentsByLine.has(r.oldLn));
-      if (r.type !== 'equal' || hasComment) {
+      if (rows[i].type !== 'equal' || commentsByRowIdx.has(i)) {
         for (let k = Math.max(0, i - context); k <= Math.min(rows.length - 1, i + context); k++) {
           visibleMask[k] = true;
         }
@@ -1984,26 +2036,13 @@ function renderDiffView() {
     }
   }
 
-  const shownCommentIds = new Set();
-  const pickRowComments = (r) => {
-    if (!state.diffShowComments) return [];
-    const found = [];
-    const tryLn = (ln) => {
-      if (!ln || !commentsByLine.has(ln)) return;
-      for (const c of commentsByLine.get(ln)) {
-        if (!shownCommentIds.has(c.id)) {
-          shownCommentIds.add(c.id);
-          found.push(c);
-        }
-      }
-    };
-    tryLn(r.newLn);
-    tryLn(r.oldLn);
-    return found;
-  };
+  const unplacedBannerHtml =
+    unplacedComments.length > 0
+      ? `<div style="padding:6px 8px;margin-bottom:8px;">${buildDiffCommentHtml(unplacedComments)}</div>`
+      : '';
 
   if (state.diffLayout === 'side-by-side') {
-    let html = '<table class="diff-table"><tbody>';
+    let html = unplacedBannerHtml + '<table class="diff-table"><tbody>';
     let skipped = 0;
     for (let i = 0; i < rows.length; i++) {
       if (!visibleMask[i]) {
@@ -2034,7 +2073,7 @@ function renderDiffView() {
         <td class="diff-ln ${newClass}">${r.newLn ?? ''}</td>
         <td class="${newClass}">${r.newHtml || '&nbsp;'}</td>
       </tr>`;
-      const rowComments = pickRowComments(r);
+      const rowComments = commentsByRowIdx.get(i) || [];
       if (rowComments.length > 0) {
         html += `<tr class="diff-comment-row"><td colspan="4">${buildDiffCommentHtml(rowComments)}</td></tr>`;
       }
@@ -2045,7 +2084,7 @@ function renderDiffView() {
     html += '</tbody></table>';
     els.diffView.innerHTML = html;
   } else {
-    let html = '';
+    let html = unplacedBannerHtml;
     let skipped = 0;
     for (let i = 0; i < rows.length; i++) {
       if (!visibleMask[i]) {
@@ -2068,7 +2107,7 @@ function renderDiffView() {
         html += `<div class="diff-unified-row diff-cell-del"${hunkAttr}><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
         html += `<div class="diff-unified-row diff-cell-add"><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
       }
-      const rowComments = pickRowComments(r);
+      const rowComments = commentsByRowIdx.get(i) || [];
       if (rowComments.length > 0) {
         html += `<div style="padding:4px 8px;">${buildDiffCommentHtml(rowComments)}</div>`;
       }
