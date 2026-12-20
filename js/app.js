@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261220e';
-import { buildDiff, escapeHtml } from './diff.js?v=20261220e';
+import { GitHubClient } from './github.js?v=20261220f';
+import { buildDiff, escapeHtml } from './diff.js?v=20261220f';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261220e';
+} from './comments.js?v=20261220f';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -1917,12 +1917,13 @@ function jumpToDiffHunk(index) {
   }
 }
 
-function renderDiffView() {
+function renderDiffView(preserveScroll = false) {
   if (!state.currentFile) {
     els.diffSummary.textContent = '';
     els.diffView.innerHTML = '<div class="empty-state">ファイルを選択してください</div>';
     return;
   }
+  const prevScrollTop = preserveScroll ? els.diffView.scrollTop : 0;
 
   const baseText = state.diffBaseKey === 'saved' ? state.currentFile.savedContent : state.diffBaseContent;
   const currentText = state.currentFile.content;
@@ -2089,11 +2090,13 @@ function renderDiffView() {
           : r.type === 'delete'
             ? 'diff-cell-empty'
             : '';
+      const newEditAttr = r.newLn ? ` data-diff-new-line="${r.newLn}" title="クリックしてこの行を編集・コメント"` : '';
+      const newEditClass = r.newLn ? `${newClass} diff-editable` : newClass;
       html += `<tr${hunkAttr}>
         <td class="diff-ln ${oldClass}">${r.oldLn ?? ''}</td>
         <td class="${oldClass}">${r.oldHtml || '&nbsp;'}</td>
         <td class="diff-ln ${newClass}">${r.newLn ?? ''}</td>
-        <td class="${newClass}">${r.newHtml || '&nbsp;'}</td>
+        <td class="${newEditClass}"${newEditAttr}>${r.newHtml || '&nbsp;'}</td>
       </tr>`;
       const rowComments = commentsByRowIdx.get(i) || [];
       if (rowComments.length > 0) {
@@ -2119,15 +2122,16 @@ function renderDiffView() {
       }
       const r = rows[i];
       const hunkAttr = hunkStartAtRow.has(i) ? ` data-hunk-idx="${hunkStartAtRow.get(i)}"` : '';
+      const newEditAttr = r.newLn ? ` data-diff-new-line="${r.newLn}" title="タップしてこの行を編集・コメント"` : '';
       if (r.type === 'equal') {
-        html += `<div class="diff-unified-row"${hunkAttr}><span class="diff-unified-sign"> </span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-editable"${hunkAttr}${newEditAttr}><span class="diff-unified-sign"> </span><span>${r.newHtml || '&nbsp;'}</span></div>`;
       } else if (r.type === 'delete') {
         html += `<div class="diff-unified-row diff-cell-del"${hunkAttr}><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
       } else if (r.type === 'insert') {
-        html += `<div class="diff-unified-row diff-cell-add"${hunkAttr}><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-cell-add diff-editable"${hunkAttr}${newEditAttr}><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
       } else {
         html += `<div class="diff-unified-row diff-cell-del"${hunkAttr}><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
-        html += `<div class="diff-unified-row diff-cell-add"><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-cell-add diff-editable"${newEditAttr}><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
       }
       const rowComments = commentsByRowIdx.get(i) || [];
       if (rowComments.length > 0) {
@@ -2138,6 +2142,10 @@ function renderDiffView() {
       html += `<div class="diff-sep-unified">・・・ ${skipped} 行省略 ・・・</div>`;
     }
     els.diffView.innerHTML = html;
+  }
+
+  if (preserveScroll) {
+    els.diffView.scrollTop = prevScrollTop;
   }
 }
 
@@ -2382,7 +2390,9 @@ function deleteLineAt(lineNum) {
   }
 
   els.commentModal.classList.add('hidden');
-  if (isPreviewVisible()) {
+  if (state.diffEnabled) {
+    renderDiffView(true);
+  } else if (isPreviewVisible()) {
     if (state.isVertical) renderVerticalView(false);
     else renderReviewView();
   }
@@ -2414,7 +2424,9 @@ function submitLineEditFromModal() {
   els.editorTextarea.value = lines.join('\n');
   onEditorInput();
   els.commentModal.classList.add('hidden');
-  if (isPreviewVisible()) {
+  if (state.diffEnabled) {
+    renderDiffView(true);
+  } else if (isPreviewVisible()) {
     if (state.isVertical) renderVerticalView(false);
     else renderReviewView();
   }
@@ -2455,7 +2467,9 @@ async function submitComment() {
   els.commentModal.classList.add('hidden');
   renderComments();
   renderFileTree();
-  if (isPreviewVisible()) {
+  if (state.diffEnabled) {
+    renderDiffView(true);
+  } else if (isPreviewVisible()) {
     if (state.isVertical) renderVerticalView(false);
     else renderReviewView();
   }
@@ -2736,7 +2750,17 @@ function bindEvents() {
     await openSecondaryFile(oldLeft);
   });
 
-  // Diff controls
+  // Diff controls & click-to-edit inside diff view
+  els.diffView?.addEventListener('click', (e) => {
+    const sel = window.getSelection()?.toString().trim();
+    if (sel) return;
+    const target = e.target.closest('[data-diff-new-line]');
+    if (!target || !state.currentFile) return;
+    const lineNum = parseInt(target.dataset.diffNewLine, 10);
+    if (Number.isNaN(lineNum)) return;
+    const rawText = getLineText(state.currentFile.content, lineNum).trim();
+    openCommentModal(lineNum, rawText, 'editline');
+  });
   els.diffBaseSelect.addEventListener('change', (e) => selectDiffBase(e.target.value));
   els.btnDiffOnlyChanges?.addEventListener('click', () => {
     state.diffOnlyChanges = !state.diffOnlyChanges;

@@ -1124,6 +1124,15 @@ html, body {
   background: rgba(128, 128, 128, 0.05);
 }
 
+.diff-editable {
+  cursor: pointer;
+}
+
+.diff-editable:hover {
+  filter: brightness(1.12);
+  box-shadow: inset 2px 0 0 0 var(--accent);
+}
+
 .diff-word-add {
   background: var(--diff-add-word);
   border-radius: 2px;
