@@ -1,5 +1,5 @@
-import { GitHubClient } from './github.js?v=20261222b';
-import { buildDiff, escapeHtml } from './diff.js?v=20261222b';
+import { GitHubClient } from './github.js?v=20261222d';
+import { buildDiff, escapeHtml } from './diff.js?v=20261222d';
 import {
   generateCommentId,
   formatTimestamp,
@@ -7,7 +7,7 @@ import {
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261222b';
+} from './comments.js?v=20261222d';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -706,7 +706,10 @@ function loadDraftsFromStorage() {
     }
     if (Array.isArray(parsed.comments)) {
       state.commentsDirty = true;
-      return parsed.comments;
+      return {
+        comments: parsed.comments,
+        baseCommentsSha: parsed.baseCommentsSha || null,
+      };
     }
   } catch {
     // ignore
@@ -723,6 +726,7 @@ function saveDraftsToStorage() {
     const payload = {
       files: filesObj,
       comments: state.commentsDirty ? state.comments : null,
+      baseCommentsSha: state.commentsDirty ? state.commentsSha : null,
       updatedAt: Date.now(),
     };
     if (Object.keys(filesObj).length === 0 && !state.commentsDirty) {
@@ -893,14 +897,15 @@ async function pullLatest() {
 }
 
 async function connectAndLoad() {
-  const draftComments = loadDraftsFromStorage();
+  const draftCommentsData = loadDraftsFromStorage();
 
   if (state.isDemo) {
     els.repoBadge.textContent = 'デモモード（クリックでGitHub接続）';
     state.files = Object.keys(DEMO_FILES)
       .map((path) => ({ path, sha: 'demo' }))
       .sort((a, b) => a.path.localeCompare(b.path, 'ja'));
-    state.comments = draftComments || parseCommentsMarkdown(DEMO_FILES[state.config.commentFile] || '');
+    state.comments =
+      draftCommentsData?.comments || parseCommentsMarkdown(DEMO_FILES[state.config.commentFile] || '');
     renderFileTree();
     renderSecondaryFileOptions();
     renderComments();
@@ -915,9 +920,30 @@ async function connectAndLoad() {
   try {
     state.files = await state.client.listFiles();
     await loadCommentsFromRepo();
-    if (draftComments) {
-      state.comments = draftComments;
-      state.commentsDirty = true;
+    if (draftCommentsData) {
+      const sameBase =
+        draftCommentsData.baseCommentsSha &&
+        state.commentsSha &&
+        draftCommentsData.baseCommentsSha === state.commentsSha;
+      if (sameBase) {
+        // Remote REVIEW_COMMENTS.md has not changed since local draft was created
+        state.comments = draftCommentsData.comments;
+        state.commentsDirty = true;
+      } else {
+        // Remote REVIEW_COMMENTS.md was updated (e.g. by AI): keep remote as source of truth
+        // and only merge brand-new local comments that do not exist on remote yet
+        const remoteIds = new Set(state.comments.map((c) => c.id));
+        const localOnly = draftCommentsData.comments.filter((c) => c.id && !remoteIds.has(c.id));
+        if (localOnly.length > 0) {
+          state.comments = [...state.comments, ...localOnly];
+          state.commentsDirty = true;
+          saveDraftsToStorage();
+          showToast(`GitHubの最新コメントを読み込み、未Pushの新規コメント${localOnly.length}件を合流しました`);
+        } else {
+          state.commentsDirty = false;
+          saveDraftsToStorage();
+        }
+      }
     }
     renderFileTree();
     renderSecondaryFileOptions();
