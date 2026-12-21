@@ -871,6 +871,7 @@ html, body {
   white-space: pre-wrap;
   word-break: break-word;
   flex: 1;
+  min-width: 0;
 }
 
 .inline-comment-target {
@@ -1295,12 +1296,17 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .diff-comment-meta {
   font-size: 11px;
   color: var(--text-muted);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .diff-comment-badge-open {
