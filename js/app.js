@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261221d';
-import { buildDiff, escapeHtml } from './diff.js?v=20261221d';
+import { GitHubClient } from './github.js?v=20261221e';
+import { buildDiff, escapeHtml } from './diff.js?v=20261221e';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261221d';
+} from './comments.js?v=20261221e';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -1267,9 +1267,8 @@ function renderDiffBaseOptions() {
       '<option value="current">現在の内容（最新/編集中）</option>';
   }
 
-  state.commits.forEach((c, idx) => {
-    const stepLabel = idx === 0 ? '最新' : `${idx}つ前`;
-    const label = `[${stepLabel}] ${formatDateShort(c.date)} ${c.message} (${c.shortSha})`;
+  state.commits.forEach((c) => {
+    const label = `${formatDateShort(c.date)} ${c.message} (${c.shortSha})`;
 
     const optBase = document.createElement('option');
     optBase.value = c.sha;
