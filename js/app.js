@@ -1954,11 +1954,9 @@ function resolveCommentVersionLabel(c) {
   }
   // 1. Exact SHA match
   if (c.commitSha) {
-    const idx = state.commits.findIndex((cm) => cm.sha.startsWith(c.commitSha));
-    if (idx >= 0) {
-      const cm = state.commits[idx];
-      const step = idx === 0 ? '最新' : `${idx}つ前`;
-      return `[${step}] ${cm.message}`;
+    const cm = state.commits.find((item) => item.sha.startsWith(c.commitSha));
+    if (cm) {
+      return `${formatDateShort(cm.date)} ${cm.message}`;
     }
   }
   // 2. Match by timestamp: find the latest commit at or before comment creation time
@@ -1968,8 +1966,7 @@ function resolveCommentVersionLabel(c) {
       const cm = state.commits[i];
       const cmMs = cm.date ? new Date(cm.date).getTime() : null;
       if (cmMs && cmMs <= cMs + 2 * 60 * 1000) {
-        const step = i === 0 ? '最新' : `${i}つ前`;
-        return `[${step}] ${cm.message}`;
+        return `${formatDateShort(cm.date)} ${cm.message}`;
       }
     }
   }
