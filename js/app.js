@@ -1948,6 +1948,34 @@ function parseCommentDateMs(str) {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime();
 }
 
+function resolveCommentVersionLabel(c) {
+  if (!state.commits || state.commits.length === 0) {
+    return c.commitSha ? `@${c.commitSha.slice(0, 7)}` : '';
+  }
+  // 1. Exact SHA match
+  if (c.commitSha) {
+    const idx = state.commits.findIndex((cm) => cm.sha.startsWith(c.commitSha));
+    if (idx >= 0) {
+      const cm = state.commits[idx];
+      const step = idx === 0 ? '最新' : `${idx}つ前`;
+      return `[${step}] ${cm.message}`;
+    }
+  }
+  // 2. Match by timestamp: find the latest commit at or before comment creation time
+  const cMs = parseCommentDateMs(c.createdAt);
+  if (cMs) {
+    for (let i = 0; i < state.commits.length; i++) {
+      const cm = state.commits[i];
+      const cmMs = cm.date ? new Date(cm.date).getTime() : null;
+      if (cmMs && cmMs <= cMs + 2 * 60 * 1000) {
+        const step = i === 0 ? '最新' : `${i}つ前`;
+        return `[${step}] ${cm.message}`;
+      }
+    }
+  }
+  return c.commitSha ? `@${c.commitSha.slice(0, 7)}` : '';
+}
+
 function buildDiffCommentHtml(commentsForRow) {
   if (!commentsForRow || commentsForRow.length === 0) return '';
   return commentsForRow
@@ -1956,11 +1984,12 @@ function buildDiffCommentHtml(commentsForRow) {
         ? '<span class="diff-comment-badge-resolved">[解決済]</span>'
         : '<span class="diff-comment-badge-open">[未解決]</span>';
       const rangeStr = formatLineRange(c.line, c.endLine);
-      const timeStr = c.createdAt ? ` · ${escapeHtml(c.createdAt)}` : '';
-      const revStr = c.commitSha ? ` @${escapeHtml(c.commitSha.slice(0, 7))}` : '';
+      const verLabel = resolveCommentVersionLabel(c);
+      const verStr = verLabel ? ` · 版: ${escapeHtml(verLabel)}` : '';
+      const timeStr = c.createdAt ? ` (${escapeHtml(c.createdAt)})` : '';
       const quoteStr = c.quote ? ` 「${escapeHtml(c.quote.replace(/\n/g, ' '))}」` : '';
       return `<div class="diff-comment-box${c.resolved ? ' resolved' : ''}">
-        <div class="diff-comment-meta">${statusBadge} ${escapeHtml(rangeStr)}${timeStr}${revStr}${quoteStr}</div>
+        <div class="diff-comment-meta">${statusBadge} ${escapeHtml(rangeStr)}${verStr}${timeStr}${quoteStr}</div>
         <div>💬 ${escapeHtml(c.body)}</div>
       </div>`;
     })
@@ -2658,11 +2687,13 @@ function renderComments() {
   for (const c of visible) {
     const card = document.createElement('div');
     card.className = `comment-card${c.resolved ? ' resolved' : ''}`;
+    const verLabel = state.currentFile && c.file === state.currentFile.path ? resolveCommentVersionLabel(c) : (c.commitSha ? `@${c.commitSha.slice(0, 7)}` : '');
     card.innerHTML = `
       <div class="comment-card-meta">
         <span>${escapeHtml(c.file)} : ${formatLineRange(c.line, c.endLine)}</span>
-        <span>${escapeHtml(c.createdAt)}${c.commitSha ? ` @${escapeHtml(c.commitSha.slice(0, 7))}` : ''}</span>
+        <span>${escapeHtml(c.createdAt)}</span>
       </div>
+      ${verLabel ? `<div class="comment-card-meta"><span>版: ${escapeHtml(verLabel)}</span></div>` : ''}
       <div class="comment-card-quote" title="クリックして該当行へ移動">${escapeHtml(c.quote || '(引用なし)')}</div>
       <div class="comment-card-body">${escapeHtml(c.body)}</div>
       <div class="comment-card-actions">
