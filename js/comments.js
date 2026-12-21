@@ -37,7 +37,8 @@ export function serializeCommentsMarkdown(comments) {
       const startL = c.line || 1;
       const endL = c.endLine && c.endLine > startL ? c.endLine : null;
       const lineStr = endL ? `L${startL}-L${endL}` : `L${startL}`;
-      lines.push(`### [${status}] ${lineStr} | ${c.createdAt || ''} <!-- id:${c.id} -->`);
+      const revSuffix = c.commitSha ? ` @${c.commitSha}` : '';
+      lines.push(`### [${status}] ${lineStr} | ${c.createdAt || ''}${revSuffix} <!-- id:${c.id} -->`);
       if (c.quote) {
         for (const qLine of c.quote.replace(/\r\n/g, '\n').split('\n')) {
           lines.push(`> ${qLine}`);
@@ -87,13 +88,18 @@ export function parseCommentsMarkdown(mdText) {
       flush();
       const startL = parseInt(headerMatch[2], 10) || 1;
       const endL = headerMatch[3] ? parseInt(headerMatch[3], 10) : startL;
+      const rawMeta = headerMatch[4].trim();
+      const revMatch = rawMeta.match(/\s+@([0-9a-f]{6,40})$/i);
+      const commitSha = revMatch ? revMatch[1] : '';
+      const createdAt = revMatch ? rawMeta.slice(0, revMatch.index).trim() : rawMeta;
       current = {
         id: headerMatch[5] || generateCommentId(),
         file: currentFile,
         resolved: headerMatch[1] === 'resolved',
         line: startL,
         endLine: endL >= startL ? endL : startL,
-        createdAt: headerMatch[4].trim(),
+        createdAt,
+        commitSha,
         quote: '',
         body: '',
       };

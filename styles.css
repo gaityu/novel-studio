@@ -1032,8 +1032,53 @@ html, body {
   font-size: 12px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
+  flex-wrap: wrap;
   flex-shrink: 0;
+}
+
+.diff-sections-bar {
+  padding: 6px 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.diff-sec-chip {
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.diff-sec-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.diff-sec-chip .diff-sec-count {
+  color: var(--accent);
+  font-weight: 700;
+  margin-left: 4px;
+}
+
+.diff-section-anchor-row td,
+.diff-section-anchor-unified {
+  background: var(--bg-active);
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 12px;
+  padding: 5px 10px;
+  border-top: 2px solid var(--border);
+  border-bottom: 1px solid var(--border);
 }
 
 .diff-stat-add {

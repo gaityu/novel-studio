@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261220f';
-import { buildDiff, escapeHtml } from './diff.js?v=20261220f';
+import { GitHubClient } from './github.js?v=20261221a';
+import { buildDiff, escapeHtml } from './diff.js?v=20261221a';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261220f';
+} from './comments.js?v=20261221a';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -114,9 +114,11 @@ const state = {
   commits: [], // commit list for currentFile
   diffBaseKey: 'saved', // 'saved' or commit sha
   diffBaseContent: '',
+  diffHeadKey: 'current', // 'current' or commit sha
+  diffHeadContent: '',
   diffLayout: window.innerWidth <= 820 ? 'unified' : 'side-by-side',
   diffOnlyChanges: false,
-  diffShowComments: true,
+  diffCommentMode: 'relevant', // 'relevant' | 'all' | 'off'
   diffHunkCount: 0,
   diffHunkCursor: -1,
   comments: [],
@@ -171,6 +173,7 @@ const els = {
   splitFileControls: $('split-file-controls'),
   diffControls: $('diff-controls'),
   diffBaseSelect: $('diff-base-select'),
+  diffHeadSelect: $('diff-head-select'),
   btnDiffOnlyChanges: $('btn-diff-only-changes'),
   btnDiffShowComments: $('btn-diff-show-comments'),
   btnDiffPrev: $('btn-diff-prev'),
@@ -179,6 +182,7 @@ const els = {
   btnDiffLayout: $('btn-diff-layout'),
   btnRestoreBase: $('btn-restore-base'),
   diffSummary: $('diff-summary'),
+  diffSectionsBar: $('diff-sections-bar'),
   diffView: $('diff-view'),
 
   btnVerticalToggle: $('btn-vertical-toggle'),
@@ -1126,6 +1130,8 @@ async function openFile(path) {
     };
     state.diffBaseKey = 'saved';
     state.diffBaseContent = savedContent;
+    state.diffHeadKey = 'current';
+    state.diffHeadContent = content;
     saveLastOpenedState({ lastFile: path });
 
     els.currentFilePath.textContent = path;
@@ -1252,19 +1258,44 @@ async function loadCommitsForCurrentFile() {
 }
 
 function renderDiffBaseOptions() {
-  const prev = state.diffBaseKey;
+  const prevBase = state.diffBaseKey;
+  const prevHead = state.diffHeadKey;
   els.diffBaseSelect.innerHTML =
     '<option value="saved">最後に保存した内容（編集中との差分）</option>';
-  for (const c of state.commits) {
-    const opt = document.createElement('option');
-    opt.value = c.sha;
-    opt.textContent = `${c.shortSha} (${formatDateShort(c.date)}) ${c.message}`;
-    els.diffBaseSelect.appendChild(opt);
+  if (els.diffHeadSelect) {
+    els.diffHeadSelect.innerHTML =
+      '<option value="current">現在の内容（最新/編集中）</option>';
   }
-  if (prev === 'saved' || state.commits.some((c) => c.sha === prev)) {
-    els.diffBaseSelect.value = prev;
+
+  state.commits.forEach((c, idx) => {
+    const stepLabel = idx === 0 ? '最新' : `${idx}つ前`;
+    const label = `[${stepLabel}] ${formatDateShort(c.date)} ${c.message} (${c.shortSha})`;
+
+    const optBase = document.createElement('option');
+    optBase.value = c.sha;
+    optBase.textContent = label;
+    els.diffBaseSelect.appendChild(optBase);
+
+    if (els.diffHeadSelect) {
+      const optHead = document.createElement('option');
+      optHead.value = c.sha;
+      optHead.textContent = label;
+      els.diffHeadSelect.appendChild(optHead);
+    }
+  });
+
+  if (prevBase === 'saved' || state.commits.some((c) => c.sha === prevBase)) {
+    els.diffBaseSelect.value = prevBase;
   } else {
     state.diffBaseKey = 'saved';
+  }
+
+  if (els.diffHeadSelect) {
+    if (prevHead === 'current' || state.commits.some((c) => c.sha === prevHead)) {
+      els.diffHeadSelect.value = prevHead;
+    } else {
+      state.diffHeadKey = 'current';
+    }
   }
 }
 
@@ -1314,6 +1345,31 @@ async function selectDiffBase(key) {
       setStatus('過去バージョンを読み込みました');
     } catch (err) {
       showToast(`履歴取得エラー: ${err.message}`, 'error');
+      return;
+    }
+  }
+  renderDiffView();
+}
+
+async function selectDiffHead(key) {
+  if (!state.currentFile) return;
+  state.diffHeadKey = key;
+  if (els.diffHeadSelect) els.diffHeadSelect.value = key;
+  if (key === 'current') {
+    state.diffHeadContent = state.currentFile.content;
+  } else {
+    setStatus('比較先バージョンを取得中...');
+    try {
+      if (state.isDemo) {
+        const hit = (DEMO_HISTORY[state.currentFile.path] || []).find((c) => c.sha === key);
+        state.diffHeadContent = hit ? hit.content : '';
+      } else {
+        const file = await state.client.getFile(state.currentFile.path, key);
+        state.diffHeadContent = file.content;
+      }
+      setStatus('比較先バージョンを読み込みました');
+    } catch (err) {
+      showToast(`比較先取得エラー: ${err.message}`, 'error');
       return;
     }
   }
@@ -1884,7 +1940,14 @@ function renderReviewView() {
   els.reviewParagraphs.appendChild(frag);
 }
 
-// Diff View (with change-only filter, hunk navigation, and inline comments including resolved)
+// Diff View (with change-only filter, hunk navigation, and version-aware inline comments)
+function parseCommentDateMs(str) {
+  if (!str) return null;
+  const m = str.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/);
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime();
+}
+
 function buildDiffCommentHtml(commentsForRow) {
   if (!commentsForRow || commentsForRow.length === 0) return '';
   return commentsForRow
@@ -1893,9 +1956,11 @@ function buildDiffCommentHtml(commentsForRow) {
         ? '<span class="diff-comment-badge-resolved">[解決済]</span>'
         : '<span class="diff-comment-badge-open">[未解決]</span>';
       const rangeStr = formatLineRange(c.line, c.endLine);
+      const timeStr = c.createdAt ? ` · ${escapeHtml(c.createdAt)}` : '';
+      const revStr = c.commitSha ? ` @${escapeHtml(c.commitSha.slice(0, 7))}` : '';
       const quoteStr = c.quote ? ` 「${escapeHtml(c.quote.replace(/\n/g, ' '))}」` : '';
       return `<div class="diff-comment-box${c.resolved ? ' resolved' : ''}">
-        <div class="diff-comment-meta">${statusBadge} ${escapeHtml(rangeStr)}${quoteStr}</div>
+        <div class="diff-comment-meta">${statusBadge} ${escapeHtml(rangeStr)}${timeStr}${revStr}${quoteStr}</div>
         <div>💬 ${escapeHtml(c.body)}</div>
       </div>`;
     })
@@ -1926,22 +1991,59 @@ function renderDiffView(preserveScroll = false) {
   const prevScrollTop = preserveScroll ? els.diffView.scrollTop : 0;
 
   const baseText = state.diffBaseKey === 'saved' ? state.currentFile.savedContent : state.diffBaseContent;
-  const currentText = state.currentFile.content;
+  const isComparingCurrent = state.diffHeadKey === 'current';
+  const currentText = isComparingCurrent ? state.currentFile.content : state.diffHeadContent;
   const oldLinesRaw = baseText.replace(/\r\n/g, '\n').split('\n');
   const newLinesRaw = currentText.replace(/\r\n/g, '\n').split('\n');
   const { rows, added, deleted } = buildDiff(baseText, currentText);
 
   els.btnDiffLayout.textContent = state.diffLayout === 'side-by-side' ? '左右並列' : '縦並び(統合)';
   els.btnDiffOnlyChanges?.classList.toggle('active', state.diffOnlyChanges);
-  els.btnDiffShowComments?.classList.toggle('active', state.diffShowComments);
+  if (els.btnDiffShowComments) {
+    els.btnDiffShowComments.classList.toggle('active', state.diffCommentMode !== 'off');
+    els.btnDiffShowComments.textContent =
+      state.diffCommentMode === 'relevant'
+        ? '💬この版'
+        : state.diffCommentMode === 'all'
+          ? '💬全期間'
+          : '💬OFF';
+  }
 
-  // Map ALL comments for this file (both open & resolved) to exact diff row indices
-  // Priority: 1) Quote text match in old/new text, 2) oldLn / newLn match, 3) fallback banner at top
-  const fileComments = state.comments.filter((c) => c.file === state.currentFile.path);
+  // Filter comments for this file according to diffCommentMode ('relevant' | 'all' | 'off')
+  const allFileComments = state.comments.filter((c) => c.file === state.currentFile.path);
+  const baseCommitForTime =
+    state.diffBaseKey === 'saved'
+      ? state.commits[0] || null
+      : state.commits.find((c) => c.sha === state.diffBaseKey) || null;
+  const headCommitForTime =
+    isComparingCurrent
+      ? null
+      : state.commits.find((c) => c.sha === state.diffHeadKey) || null;
+  const baseTimeMs = baseCommitForTime?.date ? new Date(baseCommitForTime.date).getTime() : null;
+  const headTimeMs = headCommitForTime?.date ? new Date(headCommitForTime.date).getTime() : null;
+
+  const fileComments =
+    state.diffCommentMode === 'off'
+      ? []
+      : state.diffCommentMode === 'all'
+        ? allFileComments
+        : allFileComments.filter((c) => {
+            if (!c.resolved) return true;
+            if (c.commitSha && baseCommitForTime && baseCommitForTime.sha.startsWith(c.commitSha)) {
+              return true;
+            }
+            const cMs = parseCommentDateMs(c.createdAt);
+            if (!cMs || !baseTimeMs) return true;
+            // Allow 10-minute grace window before base commit (comments written right before/after base)
+            if (cMs < baseTimeMs - 10 * 60 * 1000) return false;
+            if (headTimeMs && cMs > headTimeMs + 10 * 60 * 1000) return false;
+            return true;
+          });
+
   const commentsByRowIdx = new Map();
   const unplacedComments = [];
 
-  if (state.diffShowComments && fileComments.length > 0) {
+  if (state.diffCommentMode !== 'off' && fileComments.length > 0) {
     const addAtRow = (rowIdx, c) => {
       if (!commentsByRowIdx.has(rowIdx)) commentsByRowIdx.set(rowIdx, []);
       commentsByRowIdx.get(rowIdx).push(c);
@@ -2016,12 +2118,19 @@ function renderDiffView(preserveScroll = false) {
       : baseCommitObj
         ? `${baseCommitObj.shortSha} (${formatDateShort(baseCommitObj.date)}) ${baseCommitObj.message}`
         : state.diffBaseKey.slice(0, 7);
-  const latestCommitObj = state.commits[0] || null;
-  const newLabel = hasUnsavedChanges()
-    ? '現在の編集内容（未Push下書き）'
-    : latestCommitObj
-      ? `最新: ${latestCommitObj.shortSha} (${formatDateShort(latestCommitObj.date)}) ${latestCommitObj.message}`
-      : '現在のファイル内容';
+  const headCommitObj =
+    isComparingCurrent
+      ? state.commits[0] || null
+      : state.commits.find((c) => c.sha === state.diffHeadKey) || null;
+  const newLabel = isComparingCurrent
+    ? hasUnsavedChanges()
+      ? '現在の編集内容（未Push下書き）'
+      : headCommitObj
+        ? `最新: ${headCommitObj.shortSha} (${formatDateShort(headCommitObj.date)}) ${headCommitObj.message}`
+        : '現在のファイル内容'
+    : headCommitObj
+      ? `${headCommitObj.shortSha} (${formatDateShort(headCommitObj.date)}) ${headCommitObj.message}`
+      : state.diffHeadKey.slice(0, 7);
 
   const totalCommentsForFile = fileComments.length;
   els.diffSummary.innerHTML = `
@@ -2040,7 +2149,52 @@ function renderDiffView(preserveScroll = false) {
     });
   }
 
-  // Determine which rows to show when diffOnlyChanges is enabled (context = 2 lines)
+  // Detect section headings across diff rows so users always know which section changed
+  const diffSections = []; // [{ rowIdx, title, hunkCount }]
+  const rowToSectionIdx = new Array(rows.length).fill(-1);
+  let activeSecIdx = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const rawLine = r.newLn ? (newLinesRaw[r.newLn - 1] || '') : (r.oldLn ? (oldLinesRaw[r.oldLn - 1] || '') : '');
+    const hm = rawLine.match(/^(#{1,4})\s+(.+?)\s*$/);
+    if (hm) {
+      activeSecIdx = diffSections.length;
+      diffSections.push({ rowIdx: i, title: hm[2].trim(), hunkCount: 0 });
+    }
+    rowToSectionIdx[i] = activeSecIdx;
+    if (hunkStartAtRow.has(i) && activeSecIdx >= 0) {
+      diffSections[activeSecIdx].hunkCount++;
+    }
+  }
+
+  // Render section jump bar for sections that actually have changes
+  if (els.diffSectionsBar) {
+    const changedSections = diffSections
+      .map((s, idx) => ({ ...s, idx }))
+      .filter((s) => s.hunkCount > 0);
+    if (changedSections.length > 0) {
+      els.diffSectionsBar.classList.remove('hidden');
+      els.diffSectionsBar.innerHTML =
+        '<span style="font-size:11px;color:var(--text-muted);">変更セクション:</span>' +
+        changedSections
+          .map(
+            (s) =>
+              `<button class="diff-sec-chip" type="button" data-jump-sec="${s.idx}">${escapeHtml(s.title)}<span class="diff-sec-count">${s.hunkCount}</span></button>`
+          )
+          .join('');
+      els.diffSectionsBar.querySelectorAll('[data-jump-sec]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = els.diffView.querySelector(`[data-diff-sec-idx="${btn.dataset.jumpSec}"]`);
+          if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      });
+    } else {
+      els.diffSectionsBar.classList.add('hidden');
+      els.diffSectionsBar.innerHTML = '';
+    }
+  }
+
+  // Determine which rows to show when diffOnlyChanges is enabled (context = 2 lines + owning section heading)
   const visibleMask = new Array(rows.length).fill(true);
   if (state.diffOnlyChanges && (hunkCount > 0 || commentsByRowIdx.size > 0)) {
     visibleMask.fill(false);
@@ -2050,9 +2204,16 @@ function renderDiffView(preserveScroll = false) {
         for (let k = Math.max(0, i - context); k <= Math.min(rows.length - 1, i + context); k++) {
           visibleMask[k] = true;
         }
+        const secIdx = rowToSectionIdx[i];
+        if (secIdx >= 0) {
+          visibleMask[diffSections[secIdx].rowIdx] = true;
+        }
       }
     }
   }
+
+  const sectionRowIndexToSecIdx = new Map();
+  diffSections.forEach((s, idx) => sectionRowIndexToSecIdx.set(s.rowIdx, idx));
 
   const unplacedBannerHtml =
     unplacedComments.length > 0
@@ -2078,6 +2239,7 @@ function renderDiffView(preserveScroll = false) {
       }
       const r = rows[i];
       const hunkAttr = hunkStartAtRow.has(i) ? ` data-hunk-idx="${hunkStartAtRow.get(i)}"` : '';
+      const secAttr = sectionRowIndexToSecIdx.has(i) ? ` data-diff-sec-idx="${sectionRowIndexToSecIdx.get(i)}"` : '';
       const oldClass =
         r.type === 'delete' || r.type === 'change'
           ? 'diff-cell-del'
@@ -2090,9 +2252,10 @@ function renderDiffView(preserveScroll = false) {
           : r.type === 'delete'
             ? 'diff-cell-empty'
             : '';
-      const newEditAttr = r.newLn ? ` data-diff-new-line="${r.newLn}" title="クリックしてこの行を編集・コメント"` : '';
-      const newEditClass = r.newLn ? `${newClass} diff-editable` : newClass;
-      html += `<tr${hunkAttr}>
+      const canEdit = isComparingCurrent && r.newLn;
+      const newEditAttr = canEdit ? ` data-diff-new-line="${r.newLn}" title="クリックしてこの行を編集・コメント"` : '';
+      const newEditClass = canEdit ? `${newClass} diff-editable` : newClass;
+      html += `<tr${hunkAttr}${secAttr}>
         <td class="diff-ln ${oldClass}">${r.oldLn ?? ''}</td>
         <td class="${oldClass}">${r.oldHtml || '&nbsp;'}</td>
         <td class="diff-ln ${newClass}">${r.newLn ?? ''}</td>
@@ -2122,16 +2285,19 @@ function renderDiffView(preserveScroll = false) {
       }
       const r = rows[i];
       const hunkAttr = hunkStartAtRow.has(i) ? ` data-hunk-idx="${hunkStartAtRow.get(i)}"` : '';
-      const newEditAttr = r.newLn ? ` data-diff-new-line="${r.newLn}" title="タップしてこの行を編集・コメント"` : '';
+      const secAttr = sectionRowIndexToSecIdx.has(i) ? ` data-diff-sec-idx="${sectionRowIndexToSecIdx.get(i)}"` : '';
+      const canEdit = isComparingCurrent && r.newLn;
+      const newEditAttr = canEdit ? ` data-diff-new-line="${r.newLn}" title="タップしてこの行を編集・コメント"` : '';
+      const editCls = canEdit ? ' diff-editable' : '';
       if (r.type === 'equal') {
-        html += `<div class="diff-unified-row diff-editable"${hunkAttr}${newEditAttr}><span class="diff-unified-sign"> </span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row${editCls}"${hunkAttr}${secAttr}${newEditAttr}><span class="diff-unified-sign"> </span><span>${r.newHtml || '&nbsp;'}</span></div>`;
       } else if (r.type === 'delete') {
-        html += `<div class="diff-unified-row diff-cell-del"${hunkAttr}><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-cell-del"${hunkAttr}${secAttr}><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
       } else if (r.type === 'insert') {
-        html += `<div class="diff-unified-row diff-cell-add diff-editable"${hunkAttr}${newEditAttr}><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-cell-add${editCls}"${hunkAttr}${secAttr}${newEditAttr}><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
       } else {
-        html += `<div class="diff-unified-row diff-cell-del"${hunkAttr}><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
-        html += `<div class="diff-unified-row diff-cell-add diff-editable"${newEditAttr}><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-cell-del"${hunkAttr}${secAttr}><span class="diff-unified-sign">-</span><span>${r.oldHtml || '&nbsp;'}</span></div>`;
+        html += `<div class="diff-unified-row diff-cell-add${editCls}"${newEditAttr}><span class="diff-unified-sign">+</span><span>${r.newHtml || '&nbsp;'}</span></div>`;
       }
       const rowComments = commentsByRowIdx.get(i) || [];
       if (rowComments.length > 0) {
@@ -2461,6 +2627,7 @@ async function submitComment() {
       body,
       resolved: false,
       createdAt: formatTimestamp(),
+      commitSha: state.commits[0]?.shortSha || '',
     });
   }
 
@@ -2509,7 +2676,7 @@ function renderComments() {
     card.innerHTML = `
       <div class="comment-card-meta">
         <span>${escapeHtml(c.file)} : ${formatLineRange(c.line, c.endLine)}</span>
-        <span>${escapeHtml(c.createdAt)}</span>
+        <span>${escapeHtml(c.createdAt)}${c.commitSha ? ` @${escapeHtml(c.commitSha.slice(0, 7))}` : ''}</span>
       </div>
       <div class="comment-card-quote" title="クリックして該当行へ移動">${escapeHtml(c.quote || '(引用なし)')}</div>
       <div class="comment-card-body">${escapeHtml(c.body)}</div>
@@ -2762,13 +2929,16 @@ function bindEvents() {
     openCommentModal(lineNum, rawText, 'editline');
   });
   els.diffBaseSelect.addEventListener('change', (e) => selectDiffBase(e.target.value));
+  els.diffHeadSelect?.addEventListener('change', (e) => selectDiffHead(e.target.value));
   els.btnDiffOnlyChanges?.addEventListener('click', () => {
     state.diffOnlyChanges = !state.diffOnlyChanges;
     renderDiffView();
   });
   els.btnDiffShowComments?.addEventListener('click', () => {
-    state.diffShowComments = !state.diffShowComments;
-    renderDiffView();
+    const order = ['relevant', 'all', 'off'];
+    const next = order[(order.indexOf(state.diffCommentMode) + 1) % order.length];
+    state.diffCommentMode = next;
+    renderDiffView(true);
   });
   els.btnDiffPrev?.addEventListener('click', () => {
     const nextIdx = state.diffHunkCursor <= 0 ? state.diffHunkCount - 1 : state.diffHunkCursor - 1;
