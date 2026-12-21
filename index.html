@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>Novel Studio — GitHub 小説エディタ</title>
-  <link rel="stylesheet" href="styles.css?v=20261221a" />
+  <link rel="stylesheet" href="styles.css?v=20261221b" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -84,7 +84,7 @@
           </div>
         </div>
         <div class="sidebar-filter">
-          <input id="file-filter" type="text" placeholder="ファイル名で絞り込み..." />
+          <input id="file-filter" type="search" name="novel_file_filter" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="ファイル名で絞り込み..." />
         </div>
         <div id="file-tree" class="file-tree"></div>
       </aside>
@@ -381,7 +381,7 @@
           </div>
         </div>
         <label class="field-label" for="cfg-token">GitHub Personal Access Token (Fine-grained PAT)</label>
-        <input id="cfg-token" type="password" placeholder="github_pat_..." autocomplete="off" />
+        <input id="cfg-token" type="text" class="token-mask-input" name="novel_gh_pat" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="github_pat_..." />
         <p class="help-text small">
           ※ GitHubの「Settings → Developer settings → Personal access tokens → Fine-grained tokens」で、対象リポジトリのみに <strong>Contents: Read and write</strong> 権限を付与して発行してください。
         </p>

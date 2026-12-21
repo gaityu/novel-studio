@@ -425,6 +425,10 @@ html, body {
   font-size: 12px;
 }
 
+.token-mask-input {
+  -webkit-text-security: disc;
+}
+
 .file-tree {
   flex: 1;
   overflow-y: auto;
