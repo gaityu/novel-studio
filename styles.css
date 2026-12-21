@@ -273,6 +273,18 @@ html, body {
   background: transparent;
 }
 
+.small-btn.ok-outline {
+  color: var(--success);
+  border-color: var(--success);
+  background: rgba(76, 195, 138, 0.1);
+  font-weight: 600;
+}
+
+.small-btn.ok-outline:hover {
+  background: var(--success);
+  color: #111;
+}
+
 .accent-btn-sm {
   background: var(--bg-active);
   color: var(--accent);
@@ -1254,9 +1266,36 @@ html, body {
   line-height: 1.5;
 }
 
+.inline-comment-item.ai-resolved {
+  border-left-color: var(--accent);
+  background: rgba(108, 140, 255, 0.08);
+}
+
+.vertical-comment-note.ai-resolved {
+  border-top-color: var(--accent);
+  background: rgba(108, 140, 255, 0.12);
+}
+
+.comment-card.ai-resolved {
+  border-color: var(--accent);
+}
+
+.diff-comment-box.ai-resolved {
+  border-left-color: var(--accent);
+  background: rgba(108, 140, 255, 0.08);
+}
+
 .diff-comment-box.resolved {
   border-left-color: var(--success);
-  opacity: 0.88;
+  opacity: 0.82;
+}
+
+.diff-comment-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .diff-comment-meta {
@@ -1266,6 +1305,11 @@ html, body {
 
 .diff-comment-badge-open {
   color: var(--warning);
+  font-weight: 700;
+}
+
+.diff-comment-badge-ai {
+  color: var(--accent);
   font-weight: 700;
 }
 

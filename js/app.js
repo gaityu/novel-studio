@@ -1,12 +1,13 @@
-import { GitHubClient } from './github.js?v=20261221e';
-import { buildDiff, escapeHtml } from './diff.js?v=20261221e';
+import { GitHubClient } from './github.js?v=20261222a';
+import { buildDiff, escapeHtml } from './diff.js?v=20261222a';
 import {
   generateCommentId,
   formatTimestamp,
+  getCommentStatus,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261221e';
+} from './comments.js?v=20261222a';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -1002,7 +1003,7 @@ function renderFileTree() {
 
   const openCommentCounts = new Map();
   for (const c of state.comments) {
-    if (!c.resolved) {
+    if (getCommentStatus(c) !== 'resolved') {
       openCommentCounts.set(c.file, (openCommentCounts.get(c.file) || 0) + 1);
     }
   }
@@ -1624,7 +1625,7 @@ function renderReviewView() {
   }
   const lines = state.currentFile.content.replace(/\r\n/g, '\n').split('\n');
   const fileComments = state.comments.filter(
-    (c) => c.file === state.currentFile.path && !c.resolved
+    (c) => c.file === state.currentFile.path && getCommentStatus(c) !== 'resolved'
   );
   // Track which lines are highlighted (start..end) and where cards attach (at endLine)
   const highlightedLines = new Set();
@@ -1642,14 +1643,19 @@ function renderReviewView() {
     const wrap = document.createElement('div');
     wrap.className = 'inline-comment-list';
     for (const c of commentsForLine) {
+      const st = getCommentStatus(c);
       const item = document.createElement('div');
-      item.className = 'inline-comment-item';
+      item.className = `inline-comment-item${st === 'ai_resolved' ? ' ai-resolved' : ''}`;
 
       const textEl = document.createElement('div');
       textEl.className = 'inline-comment-text';
       const rangeStr = formatLineRange(c.line, c.endLine);
+      const statusPrefix =
+        st === 'ai_resolved'
+          ? '<span class="diff-comment-badge-ai">[🤖 AI修正済]</span> '
+          : '';
       const targetLine = c.quote ? `${rangeStr} 「${c.quote.replace(/\n/g, ' ')}」` : rangeStr;
-      textEl.innerHTML = `<div class="inline-comment-target">${escapeHtml(targetLine)}</div><div>💬 ${escapeHtml(c.body)}</div>`;
+      textEl.innerHTML = `<div class="inline-comment-target">${statusPrefix}${escapeHtml(targetLine)}</div><div>💬 ${escapeHtml(c.body)}</div>`;
 
       const actions = document.createElement('div');
       actions.className = 'inline-comment-actions';
@@ -1663,16 +1669,27 @@ function renderReviewView() {
       });
 
       const btnResolve = document.createElement('button');
-      btnResolve.className = 'small-btn';
-      btnResolve.textContent = '解決';
+      btnResolve.className = st === 'ai_resolved' ? 'small-btn ok-outline' : 'small-btn';
+      btnResolve.textContent = st === 'ai_resolved' ? '✓ OK' : '✓ 完了';
       btnResolve.addEventListener('click', async (e) => {
         e.stopPropagation();
-        c.resolved = true;
-        renderComments();
-        renderFileTree();
-        renderReviewView();
-        await persistComments();
+        await updateCommentStatus(c, 'resolved');
       });
+
+      actions.appendChild(btnEdit);
+      actions.appendChild(btnResolve);
+
+      if (st === 'ai_resolved') {
+        const btnReopen = document.createElement('button');
+        btnReopen.className = 'small-btn';
+        btnReopen.textContent = '↩ 戻す';
+        btnReopen.title = '未解決に戻してAIに再修正を依頼';
+        btnReopen.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          await updateCommentStatus(c, 'open');
+        });
+        actions.appendChild(btnReopen);
+      }
 
       const btnDel = document.createElement('button');
       btnDel.className = 'small-btn danger-outline';
@@ -1687,8 +1704,6 @@ function renderReviewView() {
         await persistComments();
       });
 
-      actions.appendChild(btnEdit);
-      actions.appendChild(btnResolve);
       actions.appendChild(btnDel);
       item.appendChild(textEl);
       item.appendChild(actions);
@@ -1972,20 +1987,60 @@ function resolveCommentVersionLabel(c) {
   return c.commitSha ? `@${c.commitSha.slice(0, 7)}` : '';
 }
 
+async function updateCommentStatus(comment, nextStatus) {
+  comment.status = nextStatus;
+  comment.resolved = nextStatus === 'resolved';
+  renderComments();
+  renderFileTree();
+  if (state.diffEnabled) {
+    renderDiffView(true);
+  } else if (isPreviewVisible()) {
+    if (state.isVertical) renderVerticalView(false);
+    else renderReviewView();
+  }
+  await persistComments();
+  if (nextStatus === 'resolved') {
+    showToast('✓ OK（確認済）にしました', 'success');
+  } else if (nextStatus === 'open') {
+    showToast('未解決に戻しました');
+  }
+}
+
 function buildDiffCommentHtml(commentsForRow) {
   if (!commentsForRow || commentsForRow.length === 0) return '';
   return commentsForRow
     .map((c) => {
-      const statusBadge = c.resolved
-        ? '<span class="diff-comment-badge-resolved">[解決済]</span>'
-        : '<span class="diff-comment-badge-open">[未解決]</span>';
+      const st = getCommentStatus(c);
+      const boxCls =
+        st === 'resolved'
+          ? 'diff-comment-box resolved'
+          : st === 'ai_resolved'
+            ? 'diff-comment-box ai-resolved'
+            : 'diff-comment-box';
+      const statusBadge =
+        st === 'resolved'
+          ? '<span class="diff-comment-badge-resolved">[✓ OK済]</span>'
+          : st === 'ai_resolved'
+            ? '<span class="diff-comment-badge-ai">[🤖 AI修正済]</span>'
+            : '<span class="diff-comment-badge-open">[未解決]</span>';
       const rangeStr = formatLineRange(c.line, c.endLine);
       const verLabel = resolveCommentVersionLabel(c);
       const verStr = verLabel ? ` · 版: ${escapeHtml(verLabel)}` : '';
       const timeStr = c.createdAt ? ` (${escapeHtml(c.createdAt)})` : '';
       const quoteStr = c.quote ? ` 「${escapeHtml(c.quote.replace(/\n/g, ' '))}」` : '';
-      return `<div class="diff-comment-box${c.resolved ? ' resolved' : ''}">
-        <div class="diff-comment-meta">${statusBadge} ${escapeHtml(rangeStr)}${verStr}${timeStr}${quoteStr}</div>
+      const okBtn =
+        st !== 'resolved'
+          ? `<button class="small-btn ok-outline" type="button" data-diff-comment-action="ok" data-comment-id="${escapeHtml(c.id)}">✓ OK</button>`
+          : '';
+      const reopenBtn =
+        st !== 'open'
+          ? `<button class="small-btn" type="button" data-diff-comment-action="reopen" data-comment-id="${escapeHtml(c.id)}">↩ 戻す</button>`
+          : '';
+      return `<div class="${boxCls}">
+        <div class="diff-comment-header">
+          <div class="diff-comment-meta">${statusBadge} ${escapeHtml(rangeStr)}${verStr}${timeStr}${quoteStr}</div>
+          <div style="display:inline-flex;gap:4px;flex-shrink:0;">${okBtn}${reopenBtn}</div>
+        </div>
         <div>💬 ${escapeHtml(c.body)}</div>
       </div>`;
     })
@@ -2030,7 +2085,7 @@ function renderDiffView(preserveScroll = false) {
       state.diffCommentMode === 'all'
         ? '💬全件'
         : state.diffCommentMode === 'open'
-          ? '💬未解決'
+          ? '💬未確認'
           : '💬OFF';
   }
 
@@ -2040,7 +2095,7 @@ function renderDiffView(preserveScroll = false) {
     state.diffCommentMode === 'off'
       ? []
       : state.diffCommentMode === 'open'
-        ? allFileComments.filter((c) => !c.resolved)
+        ? allFileComments.filter((c) => getCommentStatus(c) !== 'resolved')
         : allFileComments;
 
   const commentsByRowIdx = new Map();
@@ -2350,7 +2405,7 @@ function renderVerticalView(resetScroll = false) {
   const prevScroll = els.paneVertical.scrollLeft;
   const lines = state.currentFile.content.replace(/\r\n/g, '\n').split('\n');
   const fileComments = state.comments.filter(
-    (c) => c.file === state.currentFile.path && !c.resolved
+    (c) => c.file === state.currentFile.path && getCommentStatus(c) !== 'resolved'
   );
   const highlightedLines = new Set();
   const cardsByEndLine = new Map();
@@ -2414,12 +2469,14 @@ function renderVerticalView(resetScroll = false) {
     frag.appendChild(el);
 
     for (const c of lineComments) {
+      const st = getCommentStatus(c);
       const note = document.createElement('div');
-      note.className = 'vertical-comment-note';
+      note.className = `vertical-comment-note${st === 'ai_resolved' ? ' ai-resolved' : ''}`;
 
       const textSpan = document.createElement('span');
+      const statusTag = st === 'ai_resolved' ? '[🤖AI済] ' : '';
       const rangePrefix = c.endLine && c.endLine > c.line ? `[${formatLineRange(c.line, c.endLine)}] ` : '';
-      textSpan.textContent = `💬 ${rangePrefix}${c.body}`;
+      textSpan.textContent = `💬 ${statusTag}${rangePrefix}${c.body}`;
 
       const actions = document.createElement('span');
       actions.className = 'vertical-comment-actions';
@@ -2433,16 +2490,27 @@ function renderVerticalView(resetScroll = false) {
       });
 
       const btnResolve = document.createElement('button');
-      btnResolve.className = 'small-btn';
-      btnResolve.textContent = '解決';
+      btnResolve.className = st === 'ai_resolved' ? 'small-btn ok-outline' : 'small-btn';
+      btnResolve.textContent = st === 'ai_resolved' ? '✓ OK' : '✓ 完了';
       btnResolve.addEventListener('click', async (e) => {
         e.stopPropagation();
-        c.resolved = true;
-        renderComments();
-        renderFileTree();
-        renderVerticalView(false);
-        await persistComments();
+        await updateCommentStatus(c, 'resolved');
       });
+
+      actions.appendChild(btnEdit);
+      actions.appendChild(btnResolve);
+
+      if (st === 'ai_resolved') {
+        const btnReopen = document.createElement('button');
+        btnReopen.className = 'small-btn';
+        btnReopen.textContent = '↩';
+        btnReopen.title = '未解決に戻す';
+        btnReopen.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          await updateCommentStatus(c, 'open');
+        });
+        actions.appendChild(btnReopen);
+      }
 
       const btnDel = document.createElement('button');
       btnDel.className = 'small-btn danger-outline';
@@ -2457,8 +2525,6 @@ function renderVerticalView(resetScroll = false) {
         await persistComments();
       });
 
-      actions.appendChild(btnEdit);
-      actions.appendChild(btnResolve);
       actions.appendChild(btnDel);
       note.appendChild(textSpan);
       note.appendChild(actions);
@@ -2635,6 +2701,7 @@ async function submitComment() {
       endLine: endLine >= line ? endLine : line,
       quote,
       body,
+      status: 'open',
       resolved: false,
       createdAt: formatTimestamp(),
       commitSha: state.commits[0]?.shortSha || '',
@@ -2664,12 +2731,13 @@ function renderComments() {
   const onlyCurrent = els.filterCurrentFile.checked;
   const showResolved = els.filterShowResolved.checked;
 
-  const openTotal = state.comments.filter((c) => !c.resolved).length;
+  const openTotal = state.comments.filter((c) => getCommentStatus(c) !== 'resolved').length;
   els.commentCountBadge.textContent = String(openTotal);
   els.commentCountBadge.classList.toggle('hidden', openTotal === 0);
 
   const visible = state.comments.filter((c) => {
-    if (!showResolved && c.resolved) return false;
+    const st = getCommentStatus(c);
+    if (!showResolved && st === 'resolved') return false;
     if (onlyCurrent && state.currentFile && c.file !== state.currentFile.path) return false;
     return true;
   });
@@ -2681,12 +2749,24 @@ function renderComments() {
   }
 
   for (const c of visible) {
+    const st = getCommentStatus(c);
     const card = document.createElement('div');
-    card.className = `comment-card${c.resolved ? ' resolved' : ''}`;
-    const verLabel = state.currentFile && c.file === state.currentFile.path ? resolveCommentVersionLabel(c) : (c.commitSha ? `@${c.commitSha.slice(0, 7)}` : '');
+    card.className = `comment-card${st === 'resolved' ? ' resolved' : st === 'ai_resolved' ? ' ai-resolved' : ''}`;
+    const verLabel =
+      state.currentFile && c.file === state.currentFile.path
+        ? resolveCommentVersionLabel(c)
+        : c.commitSha
+          ? `@${c.commitSha.slice(0, 7)}`
+          : '';
+    const statusBadge =
+      st === 'resolved'
+        ? '<span class="diff-comment-badge-resolved">[✓ OK済]</span>'
+        : st === 'ai_resolved'
+          ? '<span class="diff-comment-badge-ai">[🤖 AI修正済]</span>'
+          : '<span class="diff-comment-badge-open">[未解決]</span>';
     card.innerHTML = `
       <div class="comment-card-meta">
-        <span>${escapeHtml(c.file)} : ${formatLineRange(c.line, c.endLine)}</span>
+        <span>${statusBadge} ${escapeHtml(c.file)} : ${formatLineRange(c.line, c.endLine)}</span>
         <span>${escapeHtml(c.createdAt)}</span>
       </div>
       ${verLabel ? `<div class="comment-card-meta"><span>版: ${escapeHtml(verLabel)}</span></div>` : ''}
@@ -2694,7 +2774,8 @@ function renderComments() {
       <div class="comment-card-body">${escapeHtml(c.body)}</div>
       <div class="comment-card-actions">
         <button class="small-btn btn-edit-comment">編集</button>
-        <button class="small-btn btn-toggle-resolve">${c.resolved ? '未解決に戻す' : '解決済にする'}</button>
+        ${st !== 'resolved' ? `<button class="small-btn ok-outline btn-ok-comment">${st === 'ai_resolved' ? '✓ OK' : '✓ 完了'}</button>` : ''}
+        ${st !== 'open' ? '<button class="small-btn btn-reopen-comment">↩ 戻す</button>' : ''}
         <button class="small-btn danger-outline btn-delete-comment">削除</button>
       </div>
     `;
@@ -2711,16 +2792,17 @@ function renderComments() {
       closeAllMobileDrawers();
     });
 
-    card.querySelector('.btn-toggle-resolve').addEventListener('click', async () => {
-      c.resolved = !c.resolved;
-      renderComments();
-      renderFileTree();
-      if (isPreviewVisible()) {
-        if (state.isVertical) renderVerticalView(false);
-        else renderReviewView();
-      }
+    card.querySelector('.btn-ok-comment')?.addEventListener('click', async () => {
       try {
-        await persistComments(`${c.resolved ? 'Resolve' : 'Reopen'} comment ${c.id}`);
+        await updateCommentStatus(c, 'resolved');
+      } catch (err) {
+        showToast(`更新エラー: ${err.message}`, 'error');
+      }
+    });
+
+    card.querySelector('.btn-reopen-comment')?.addEventListener('click', async () => {
+      try {
+        await updateCommentStatus(c, 'open');
       } catch (err) {
         showToast(`更新エラー: ${err.message}`, 'error');
       }
@@ -2731,12 +2813,14 @@ function renderComments() {
       state.comments = state.comments.filter((item) => item.id !== c.id);
       renderComments();
       renderFileTree();
-      if (isPreviewVisible()) {
+      if (state.diffEnabled) {
+        renderDiffView(true);
+      } else if (isPreviewVisible()) {
         if (state.isVertical) renderVerticalView(false);
         else renderReviewView();
       }
       try {
-        await persistComments(`Delete comment ${c.id}`);
+        await persistComments();
         showToast('コメントを削除しました');
       } catch (err) {
         showToast(`削除エラー: ${err.message}`, 'error');
@@ -2929,8 +3013,19 @@ function bindEvents() {
     await openSecondaryFile(oldLeft);
   });
 
-  // Diff controls & click-to-edit inside diff view
-  els.diffView?.addEventListener('click', (e) => {
+  // Diff controls & click-to-edit / OK buttons inside diff view
+  els.diffView?.addEventListener('click', async (e) => {
+    const actionBtn = e.target.closest('[data-diff-comment-action]');
+    if (actionBtn) {
+      e.stopPropagation();
+      const cid = actionBtn.dataset.commentId;
+      const targetComment = state.comments.find((c) => c.id === cid);
+      if (targetComment) {
+        const nextSt = actionBtn.dataset.diffCommentAction === 'ok' ? 'resolved' : 'open';
+        await updateCommentStatus(targetComment, nextSt);
+      }
+      return;
+    }
     const sel = window.getSelection()?.toString().trim();
     if (sel) return;
     const target = e.target.closest('[data-diff-new-line]');

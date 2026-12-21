@@ -12,12 +12,20 @@ export function formatTimestamp(date = new Date()) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+export function getCommentStatus(c) {
+  if (c.status === 'open' || c.status === 'ai_resolved' || c.status === 'resolved') {
+    return c.status;
+  }
+  return c.resolved ? 'resolved' : 'open';
+}
+
 export function serializeCommentsMarkdown(comments) {
   const lines = [
     '# 小説レビューコメント',
     '',
     '> このファイルは Novel Studio により自動管理されています。',
-    '> AIに修正を依頼する際は「`REVIEW_COMMENTS.md` の `[open]` コメントを該当ファイルに反映してください」と伝えてください。',
+    '> ステータス: `[open]` 未対応 / `[ai_resolved]` AI修正済（作者確認待ち） / `[resolved]` 作者確認済（OK）',
+    '> AIに修正を依頼する際は「`REVIEW_COMMENTS.md` の `[open]` コメントを該当ファイルに反映し、`[ai_resolved]` に更新してください」と伝えてください。',
     '',
   ];
 
@@ -33,7 +41,7 @@ export function serializeCommentsMarkdown(comments) {
     lines.push(`## ${file}`, '');
     const list = byFile.get(file).slice().sort((a, b) => (a.line || 0) - (b.line || 0));
     for (const c of list) {
-      const status = c.resolved ? 'resolved' : 'open';
+      const status = getCommentStatus(c);
       const startL = c.line || 1;
       const endL = c.endLine && c.endLine > startL ? c.endLine : null;
       const lineStr = endL ? `L${startL}-L${endL}` : `L${startL}`;
@@ -82,10 +90,11 @@ export function parseCommentsMarkdown(mdText) {
     }
 
     const headerMatch = rawLine.match(
-      /^###\s+\[(open|resolved)\]\s+L(\d+)(?:-L(\d+))?\s*\|\s*([^<]*?)\s*(?:<!--\s*id:([^\s>]+)\s*-->)?\s*$/
+      /^###\s+\[(open|ai_resolved|resolved)\]\s+L(\d+)(?:-L(\d+))?\s*\|\s*([^<]*?)\s*(?:<!--\s*id:([^\s>]+)\s*-->)?\s*$/
     );
     if (headerMatch && currentFile) {
       flush();
+      const status = headerMatch[1];
       const startL = parseInt(headerMatch[2], 10) || 1;
       const endL = headerMatch[3] ? parseInt(headerMatch[3], 10) : startL;
       const rawMeta = headerMatch[4].trim();
@@ -95,7 +104,8 @@ export function parseCommentsMarkdown(mdText) {
       current = {
         id: headerMatch[5] || generateCommentId(),
         file: currentFile,
-        resolved: headerMatch[1] === 'resolved',
+        status,
+        resolved: status === 'resolved',
         line: startL,
         endLine: endL >= startL ? endL : startL,
         createdAt,
@@ -125,12 +135,12 @@ export function parseCommentsMarkdown(mdText) {
 
 export function buildAiPrompt(comments, filterFile = null) {
   const openComments = comments.filter(
-    (c) => !c.resolved && (!filterFile || c.file === filterFile)
+    (c) => getCommentStatus(c) === 'open' && (!filterFile || c.file === filterFile)
   );
   if (openComments.length === 0) return '';
 
   const lines = [
-    '以下のレビューコメントを該当の小説ファイルに反映して修正してください。',
+    '以下のレビューコメントを該当の小説ファイルに反映して修正し、反映したコメントのステータスを [ai_resolved] に更新してください。',
     '',
   ];
 
