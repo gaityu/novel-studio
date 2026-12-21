@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261221c';
-import { buildDiff, escapeHtml } from './diff.js?v=20261221c';
+import { GitHubClient } from './github.js?v=20261221d';
+import { buildDiff, escapeHtml } from './diff.js?v=20261221d';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261221c';
+} from './comments.js?v=20261221d';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -118,7 +118,7 @@ const state = {
   diffHeadContent: '',
   diffLayout: window.innerWidth <= 820 ? 'unified' : 'side-by-side',
   diffOnlyChanges: false,
-  diffCommentMode: 'relevant', // 'relevant' | 'all' | 'off'
+  diffCommentMode: 'all', // 'all' | 'open' | 'off'
   diffHunkCount: 0,
   diffHunkCursor: -1,
   comments: [],
@@ -2002,43 +2002,21 @@ function renderDiffView(preserveScroll = false) {
   if (els.btnDiffShowComments) {
     els.btnDiffShowComments.classList.toggle('active', state.diffCommentMode !== 'off');
     els.btnDiffShowComments.textContent =
-      state.diffCommentMode === 'relevant'
-        ? '💬この版'
-        : state.diffCommentMode === 'all'
-          ? '💬全期間'
+      state.diffCommentMode === 'all'
+        ? '💬全件'
+        : state.diffCommentMode === 'open'
+          ? '💬未解決'
           : '💬OFF';
   }
 
-  // Filter comments for this file according to diffCommentMode ('relevant' | 'all' | 'off')
+  // Filter comments for this file according to diffCommentMode ('all' | 'open' | 'off')
   const allFileComments = state.comments.filter((c) => c.file === state.currentFile.path);
-  const baseCommitForTime =
-    state.diffBaseKey === 'saved'
-      ? state.commits[0] || null
-      : state.commits.find((c) => c.sha === state.diffBaseKey) || null;
-  const headCommitForTime =
-    isComparingCurrent
-      ? null
-      : state.commits.find((c) => c.sha === state.diffHeadKey) || null;
-  const baseTimeMs = baseCommitForTime?.date ? new Date(baseCommitForTime.date).getTime() : null;
-  const headTimeMs = headCommitForTime?.date ? new Date(headCommitForTime.date).getTime() : null;
-
   const fileComments =
     state.diffCommentMode === 'off'
       ? []
-      : state.diffCommentMode === 'all'
-        ? allFileComments
-        : allFileComments.filter((c) => {
-            if (!c.resolved) return true;
-            if (c.commitSha && baseCommitForTime && baseCommitForTime.sha.startsWith(c.commitSha)) {
-              return true;
-            }
-            const cMs = parseCommentDateMs(c.createdAt);
-            if (!cMs || !baseTimeMs) return true;
-            // Allow 10-minute grace window before base commit (comments written right before/after base)
-            if (cMs < baseTimeMs - 10 * 60 * 1000) return false;
-            if (headTimeMs && cMs > headTimeMs + 10 * 60 * 1000) return false;
-            return true;
-          });
+      : state.diffCommentMode === 'open'
+        ? allFileComments.filter((c) => !c.resolved)
+        : allFileComments;
 
   const commentsByRowIdx = new Map();
   const unplacedComments = [];
@@ -2942,7 +2920,7 @@ function bindEvents() {
     renderDiffView();
   });
   els.btnDiffShowComments?.addEventListener('click', () => {
-    const order = ['relevant', 'all', 'off'];
+    const order = ['all', 'open', 'off'];
     const next = order[(order.indexOf(state.diffCommentMode) + 1) % order.length];
     state.diffCommentMode = next;
     renderDiffView(true);
