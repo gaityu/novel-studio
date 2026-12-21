@@ -1318,6 +1318,38 @@ html, body {
   font-weight: 700;
 }
 
+.ai-author-badge {
+  display: inline-block;
+  background: rgba(176, 132, 255, 0.2);
+  color: #c5a3ff;
+  border: 1px solid rgba(176, 132, 255, 0.55);
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 700;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+[data-theme="light"] .ai-author-badge {
+  background: rgba(124, 77, 255, 0.12);
+  color: #6b38e8;
+  border-color: rgba(124, 77, 255, 0.45);
+}
+
+.inline-comment-item.from-ai,
+.diff-comment-box.from-ai {
+  border-left-color: #b084ff;
+}
+
+.vertical-comment-note.from-ai {
+  border-top-color: #b084ff;
+}
+
+.comment-card.from-ai {
+  border-color: #b084ff;
+}
+
 /* Vertical Preview Pane (Japanese Bunko / Kindle style) */
 .pane-vertical {
   display: block;

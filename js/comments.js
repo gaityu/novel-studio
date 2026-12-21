@@ -25,6 +25,7 @@ export function serializeCommentsMarkdown(comments) {
     '',
     '> このファイルは Novel Studio により自動管理されています。',
     '> ステータス: `[open]` 未対応 / `[ai_resolved]` AI修正済（作者確認待ち） / `[resolved]` 作者確認済（OK）',
+    '> AIが提案・質問コメントを追記する場合は `### [open][AI] Lxx | YYYY-MM-DD HH:MM` のように `[AI]` を付けてください。',
     '> AIに修正を依頼する際は「`REVIEW_COMMENTS.md` の `[open]` コメントを該当ファイルに反映し、`[ai_resolved]` に更新してください」と伝えてください。',
     '',
   ];
@@ -42,11 +43,12 @@ export function serializeCommentsMarkdown(comments) {
     const list = byFile.get(file).slice().sort((a, b) => (a.line || 0) - (b.line || 0));
     for (const c of list) {
       const status = getCommentStatus(c);
+      const authorTag = c.author === 'ai' ? '[AI]' : '';
       const startL = c.line || 1;
       const endL = c.endLine && c.endLine > startL ? c.endLine : null;
       const lineStr = endL ? `L${startL}-L${endL}` : `L${startL}`;
       const revSuffix = c.commitSha ? ` @${c.commitSha}` : '';
-      lines.push(`### [${status}] ${lineStr} | ${c.createdAt || ''}${revSuffix} <!-- id:${c.id} -->`);
+      lines.push(`### [${status}]${authorTag} ${lineStr} | ${c.createdAt || ''}${revSuffix} <!-- id:${c.id} -->`);
       if (c.quote) {
         for (const qLine of c.quote.replace(/\r\n/g, '\n').split('\n')) {
           lines.push(`> ${qLine}`);
@@ -90,21 +92,23 @@ export function parseCommentsMarkdown(mdText) {
     }
 
     const headerMatch = rawLine.match(
-      /^###\s+\[(open|ai_resolved|resolved)\]\s+L(\d+)(?:-L(\d+))?\s*\|\s*([^<]*?)\s*(?:<!--\s*id:([^\s>]+)\s*-->)?\s*$/
+      /^###\s+\[(open|ai_resolved|resolved)\]\s*(?:\[(AI|ai)\])?\s+L(\d+)(?:-L(\d+))?\s*\|\s*([^<]*?)\s*(?:<!--\s*id:([^\s>]+)\s*-->)?\s*$/
     );
     if (headerMatch && currentFile) {
       flush();
       const status = headerMatch[1];
-      const startL = parseInt(headerMatch[2], 10) || 1;
-      const endL = headerMatch[3] ? parseInt(headerMatch[3], 10) : startL;
-      const rawMeta = headerMatch[4].trim();
+      const author = headerMatch[2] ? 'ai' : 'user';
+      const startL = parseInt(headerMatch[3], 10) || 1;
+      const endL = headerMatch[4] ? parseInt(headerMatch[4], 10) : startL;
+      const rawMeta = headerMatch[5].trim();
       const revMatch = rawMeta.match(/\s+@([0-9a-f]{6,40})$/i);
       const commitSha = revMatch ? revMatch[1] : '';
       const createdAt = revMatch ? rawMeta.slice(0, revMatch.index).trim() : rawMeta;
       current = {
-        id: headerMatch[5] || generateCommentId(),
+        id: headerMatch[6] || generateCommentId(),
         file: currentFile,
         status,
+        author,
         resolved: status === 'resolved',
         line: startL,
         endLine: endL >= startL ? endL : startL,

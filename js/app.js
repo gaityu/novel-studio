@@ -1,5 +1,5 @@
-import { GitHubClient } from './github.js?v=20261222a';
-import { buildDiff, escapeHtml } from './diff.js?v=20261222a';
+import { GitHubClient } from './github.js?v=20261222b';
+import { buildDiff, escapeHtml } from './diff.js?v=20261222b';
 import {
   generateCommentId,
   formatTimestamp,
@@ -7,7 +7,7 @@ import {
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261222a';
+} from './comments.js?v=20261222b';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -1644,18 +1644,20 @@ function renderReviewView() {
     wrap.className = 'inline-comment-list';
     for (const c of commentsForLine) {
       const st = getCommentStatus(c);
+      const isFromAi = c.author === 'ai';
       const item = document.createElement('div');
-      item.className = `inline-comment-item${st === 'ai_resolved' ? ' ai-resolved' : ''}`;
+      item.className = `inline-comment-item${st === 'ai_resolved' ? ' ai-resolved' : ''}${isFromAi ? ' from-ai' : ''}`;
 
       const textEl = document.createElement('div');
       textEl.className = 'inline-comment-text';
       const rangeStr = formatLineRange(c.line, c.endLine);
+      const authorBadge = isFromAi ? '<span class="ai-author-badge">🤖 AIコメント</span>' : '';
       const statusPrefix =
         st === 'ai_resolved'
           ? '<span class="diff-comment-badge-ai">[🤖 AI修正済]</span> '
           : '';
       const targetLine = c.quote ? `${rangeStr} 「${c.quote.replace(/\n/g, ' ')}」` : rangeStr;
-      textEl.innerHTML = `<div class="inline-comment-target">${statusPrefix}${escapeHtml(targetLine)}</div><div>💬 ${escapeHtml(c.body)}</div>`;
+      textEl.innerHTML = `<div class="inline-comment-target">${authorBadge}${statusPrefix}${escapeHtml(targetLine)}</div><div>💬 ${escapeHtml(c.body)}</div>`;
 
       const actions = document.createElement('div');
       actions.className = 'inline-comment-actions';
@@ -2011,12 +2013,14 @@ function buildDiffCommentHtml(commentsForRow) {
   return commentsForRow
     .map((c) => {
       const st = getCommentStatus(c);
+      const isFromAi = c.author === 'ai';
       const boxCls =
-        st === 'resolved'
+        (st === 'resolved'
           ? 'diff-comment-box resolved'
           : st === 'ai_resolved'
             ? 'diff-comment-box ai-resolved'
-            : 'diff-comment-box';
+            : 'diff-comment-box') + (isFromAi ? ' from-ai' : '');
+      const authorBadge = isFromAi ? '<span class="ai-author-badge">🤖 AIコメント</span>' : '';
       const statusBadge =
         st === 'resolved'
           ? '<span class="diff-comment-badge-resolved">[✓ OK済]</span>'
@@ -2038,7 +2042,7 @@ function buildDiffCommentHtml(commentsForRow) {
           : '';
       return `<div class="${boxCls}">
         <div class="diff-comment-header">
-          <div class="diff-comment-meta">${statusBadge} ${escapeHtml(rangeStr)}${verStr}${timeStr}${quoteStr}</div>
+          <div class="diff-comment-meta">${authorBadge}${statusBadge} ${escapeHtml(rangeStr)}${verStr}${timeStr}${quoteStr}</div>
           <div style="display:inline-flex;gap:4px;flex-shrink:0;">${okBtn}${reopenBtn}</div>
         </div>
         <div>💬 ${escapeHtml(c.body)}</div>
@@ -2470,13 +2474,15 @@ function renderVerticalView(resetScroll = false) {
 
     for (const c of lineComments) {
       const st = getCommentStatus(c);
+      const isFromAi = c.author === 'ai';
       const note = document.createElement('div');
-      note.className = `vertical-comment-note${st === 'ai_resolved' ? ' ai-resolved' : ''}`;
+      note.className = `vertical-comment-note${st === 'ai_resolved' ? ' ai-resolved' : ''}${isFromAi ? ' from-ai' : ''}`;
 
       const textSpan = document.createElement('span');
-      const statusTag = st === 'ai_resolved' ? '[🤖AI済] ' : '';
+      const authorTag = isFromAi ? '[🤖AI] ' : '';
+      const statusTag = st === 'ai_resolved' ? '[AI済] ' : '';
       const rangePrefix = c.endLine && c.endLine > c.line ? `[${formatLineRange(c.line, c.endLine)}] ` : '';
-      textSpan.textContent = `💬 ${statusTag}${rangePrefix}${c.body}`;
+      textSpan.textContent = `💬 ${authorTag}${statusTag}${rangePrefix}${c.body}`;
 
       const actions = document.createElement('span');
       actions.className = 'vertical-comment-actions';
@@ -2750,14 +2756,16 @@ function renderComments() {
 
   for (const c of visible) {
     const st = getCommentStatus(c);
+    const isFromAi = c.author === 'ai';
     const card = document.createElement('div');
-    card.className = `comment-card${st === 'resolved' ? ' resolved' : st === 'ai_resolved' ? ' ai-resolved' : ''}`;
+    card.className = `comment-card${st === 'resolved' ? ' resolved' : st === 'ai_resolved' ? ' ai-resolved' : ''}${isFromAi ? ' from-ai' : ''}`;
     const verLabel =
       state.currentFile && c.file === state.currentFile.path
         ? resolveCommentVersionLabel(c)
         : c.commitSha
           ? `@${c.commitSha.slice(0, 7)}`
           : '';
+    const authorBadge = isFromAi ? '<span class="ai-author-badge">🤖 AIコメント</span>' : '';
     const statusBadge =
       st === 'resolved'
         ? '<span class="diff-comment-badge-resolved">[✓ OK済]</span>'
@@ -2766,7 +2774,7 @@ function renderComments() {
           : '<span class="diff-comment-badge-open">[未解決]</span>';
     card.innerHTML = `
       <div class="comment-card-meta">
-        <span>${statusBadge} ${escapeHtml(c.file)} : ${formatLineRange(c.line, c.endLine)}</span>
+        <span>${authorBadge}${statusBadge} ${escapeHtml(c.file)} : ${formatLineRange(c.line, c.endLine)}</span>
         <span>${escapeHtml(c.createdAt)}</span>
       </div>
       ${verLabel ? `<div class="comment-card-meta"><span>版: ${escapeHtml(verLabel)}</span></div>` : ''}
