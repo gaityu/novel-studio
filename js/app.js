@@ -1,12 +1,12 @@
-import { GitHubClient } from './github.js?v=20261221a';
-import { buildDiff, escapeHtml } from './diff.js?v=20261221a';
+import { GitHubClient } from './github.js?v=20261221c';
+import { buildDiff, escapeHtml } from './diff.js?v=20261221c';
 import {
   generateCommentId,
   formatTimestamp,
   serializeCommentsMarkdown,
   parseCommentsMarkdown,
   buildAiPrompt,
-} from './comments.js?v=20261221a';
+} from './comments.js?v=20261221c';
 
 const STORAGE_KEY_CONFIG = 'novel_studio_github_config_v1';
 const STORAGE_KEY_THEME = 'novel_studio_theme_v1';
@@ -2223,7 +2223,14 @@ function renderDiffView(preserveScroll = false) {
   if (state.diffLayout === 'side-by-side') {
     let html =
       unplacedBannerHtml +
-      `<table class="diff-table"><thead><tr>
+      `<table class="diff-table">
+      <colgroup>
+        <col style="width: 44px;" />
+        <col />
+        <col style="width: 44px;" />
+        <col />
+      </colgroup>
+      <thead><tr>
         <th colspan="2" class="diff-th-old" title="${escapeHtml(oldLabel)}">修正前: ${escapeHtml(oldLabel)}</th>
         <th colspan="2" class="diff-th-new" title="${escapeHtml(newLabel)}">修正後: ${escapeHtml(newLabel)}</th>
       </tr></thead><tbody>`;
